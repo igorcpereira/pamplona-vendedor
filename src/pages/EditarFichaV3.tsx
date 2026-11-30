@@ -114,7 +114,7 @@ export default function EditarFichaV3() {
 
   // Ficha já lançada = fora de pendente/erro. Após o 1º lançamento a ficha entra
   // em "modo ações": qualquer vendedor da unidade pode lançar prova / pedido avulso,
-  // marcar como pago e adicionar tags, mas os campos-núcleo (cadastro/peças/valores)
+  // lançar pagamento e adicionar tags, mas os campos-núcleo (cadastro/peças/valores)
   // ficam travados nesta tela — alterações de cadastro passam pela tela do cliente.
   // A venda e a comissão continuam do vendedor original (vendedor_id não é reatribuído).
   const jaLancada = !!ficha && !['pendente', 'erro'].includes(ficha.status);
@@ -127,7 +127,7 @@ export default function EditarFichaV3() {
 
   // Ownership: um 'vendedor' só edita o núcleo da própria ficha. Ao abrir a ficha
   // de outro vendedor, a tela fica em modo somente-leitura do núcleo — mas ele ainda
-  // pode lançar provas/pedidos avulsos (marcados em seu nome) e marcar como pago.
+  // pode lançar provas/pedidos avulsos (marcados em seu nome) e lançar pagamento.
   // Gestor e master editam qualquer ficha. O administrativo edita enquanto a ficha
   // não foi lançada — é o que permite a ele atribuir a venda a outro vendedor no
   // seletor abaixo, já que nesse caso fichaVendedorId deixa de ser o id dele.
@@ -976,7 +976,7 @@ export default function EditarFichaV3() {
                 <p className="text-sm font-medium">Ficha de outro vendedor</p>
                 <p className="text-xs text-muted-foreground mt-1">
                   Você pode visualizar esta ficha, mas não editar os dados dela. Aqui você ainda
-                  pode registrar prova, lançar pedido avulso (marcados em seu nome) e marcar como pago.
+                  pode registrar prova, lançar pedido avulso (marcados em seu nome) e lançar pagamento.
                 </p>
               </div>
             </div>
@@ -989,7 +989,7 @@ export default function EditarFichaV3() {
                 <p className="text-sm font-medium">Ficha já lançada</p>
                 <p className="text-xs text-muted-foreground mt-1">
                   Os dados de cadastro, peças e valores estão travados. Aqui você ainda pode
-                  registrar prova, lançar pedido avulso, marcar como pago e adicionar tags.
+                  registrar prova, lançar pedido avulso, lançar pagamento e adicionar tags.
                   Para alterar nome ou telefone, edite o cadastro do cliente.
                 </p>
               </div>

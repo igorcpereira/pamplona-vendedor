@@ -221,10 +221,11 @@ export default function BlocoPagamentos({
             {modo === 'conferir' ? formulario : (
               <div className={cn(
                 'px-3.5 py-3 flex items-center justify-between gap-3 border-b border-border/60',
-                resumo.aConferir && 'bg-[#FBF1DA] shadow-[inset_3px_0_0_#D9A635]',
+                // Fundo claro fixo do design: o texto também é fixo, senão some no tema escuro.
+                resumo.aConferir && 'bg-[#FBF1DA] shadow-[inset_3px_0_0_#D9A635] text-[#2A2622]',
               )}>
                 <div className="flex flex-col gap-0.5">
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <p className={cn('text-xs flex items-center gap-1.5 whitespace-nowrap', resumo.aConferir ? 'text-[#6E6A64]' : 'text-muted-foreground')}>
                     Já pago
                     {resumo.aConferir && <span className="text-[10px] font-bold uppercase tracking-wide text-[#7A4B00] bg-[#F7DFA8] px-1.5 py-0.5 rounded-sm">A conferir</span>}
                     {!resumo.aConferir && resumo.garantiaConferida && <span className="text-[10px] font-bold uppercase tracking-wide text-[#2F5E3A] bg-[#E2EEE4] px-1.5 py-0.5 rounded-sm">Garantia</span>}
@@ -341,11 +342,13 @@ function LinhaSalvo({ p }: { p: PagamentoSalvo }) {
       <span className="text-[11px] text-muted-foreground">{linhaLancamento(p.recebido_em, p.registrado_por_nome)}</span>
       {texto && caixa && (
         <div className={cn('mt-1 rounded-sm px-2.5 py-2 flex gap-2', caixa.cor)}>
-          <caixa.Icone className="h-3.5 w-3.5 mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div className="flex flex-col gap-0.5 text-xs leading-snug">
+          {/* Fundo claro fixo (design v38) pede texto escuro fixo: com as cores
+              do tema, o modo escuro deixava a caixa ilegível. */}
+          <caixa.Icone className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[#4A4640]" aria-hidden="true" />
+          <div className="flex flex-col gap-0.5 text-xs leading-snug text-[#2A2622]">
             <span className="font-semibold">{texto.titulo}</span>
             {texto.mudancas.map((m) => <span key={m}>{m}</span>)}
-            {texto.motivo && <span className="text-muted-foreground">{texto.motivo}</span>}
+            {texto.motivo && <span className="text-[#4A4640]">{texto.motivo}</span>}
           </div>
         </div>
       )}
