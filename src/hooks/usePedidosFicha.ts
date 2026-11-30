@@ -140,6 +140,9 @@ export const useCriarPedido = (fichaId?: string) => {
         .from('pedidos')
         .update({ valor_total: novoPedido.valor_total })
         .eq('id', pedido.id);
+
+      // Quem cria precisa do id para lançar os pagamentos do pedido (IGO-943).
+      return pedido.id as string;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos-ficha', fichaId] });

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
-import { ArrowLeft, Image as ImageIcon, X, User, AlertTriangle, Plus, Trash2, Ruler, ShoppingBag, Pencil, ChevronDown, DollarSign, Search } from "lucide-react";
+import { ArrowLeft, Image as ImageIcon, X, User, AlertTriangle, Plus, Trash2, Ruler, ShoppingBag, Pencil, ChevronDown, Search } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CalendarIcon, Loader2 } from "lucide-react";
@@ -34,6 +33,10 @@ import { useLanificios } from "@/hooks/useLanificios";
 import { useOpcoesFicha } from "@/hooks/useOpcoesFicha";
 import { useTiposItemAvulso } from "@/hooks/useTiposItemAvulso";
 import PedidoModal from "@/components/PedidoModal";
+import BlocoPagamentos from "@/components/pagamentos/BlocoPagamentos";
+import { SeloPedido, SaldoPedido } from "@/components/pagamentos/ResumoPagamentoPedido";
+import { usePagamentosVenda, useLancarPagamentos } from "@/hooks/usePagamentosVenda";
+import { lerValorBR, type PagamentoPendente } from "@/lib/pagamentos";
 
 const CATEGORIAS_ALUGUEL = ['Básico', 'Intermediário', 'Premium'] as const;
 
@@ -89,6 +92,13 @@ export default function EditarFichaV3() {
 
   const { data: pedidos = [] } = usePedidosFicha(id);
   const { data: provas = [] } = useProvasFicha(id);
+
+  // Pagamentos (IGO-943). Os pendentes vivem aqui até o "Salvar", que grava a
+  // ficha pelo caminho de sempre e só depois chama pagamentos_lancar.
+  const pagamentosFicha = usePagamentosVenda(id ? { fichaId: id } : undefined);
+  const lancarPagamentos = useLancarPagamentos();
+  const [pagamentosPendentes, setPagamentosPendentes] = useState<PagamentoPendente[]>([]);
+  const [salvandoPagamentos, setSalvandoPagamentos] = useState(false);
 
   const { data: vendedores = [] } = useVendedoresUnidade();
   const { data: lanificios = [] } = useLanificios();
@@ -513,24 +523,24 @@ export default function EditarFichaV3() {
     }
   };
 
-  // Marca a ficha de OUTRO vendedor como paga via RPC (marcar_ficha_paga).
-  // Usado só no modo somente-leitura por dono: a RLS bloqueia o UPDATE direto, e a
-  // RPC altera exclusivamente o campo `pago` (mão-única, escopo por unidade).
-  const handleMarcarPago = async () => {
-    if (!id) return;
+  // Grava só os pagamentos pendentes. Na ficha de outro vendedor não há
+  // "Salvar" (o núcleo é somente leitura), então o bloco ganha este botão; ele
+  // substitui o antigo "marcar como pago" (marcar_ficha_paga) no modo ações.
+  const salvarSoPagamentos = async () => {
+    if (!id || pagamentosPendentes.length === 0) return;
+    setSalvandoPagamentos(true);
     try {
-      const { error } = await supabase.rpc('marcar_ficha_paga', { p_ficha_id: id });
-      if (error) throw error;
-      setFormData((prev) => ({ ...prev, pago: true }));
-      setFicha((prev: any) => (prev ? { ...prev, pago: true } : prev));
-      queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
-      toast({ title: "Pagamento registrado" });
+      await lancarPagamentos({ fichaId: id }, pagamentosPendentes);
+      setPagamentosPendentes([]);
+      toast({ title: "Pagamentos salvos" });
     } catch (err) {
       toast({
-        title: "Erro ao marcar como pago",
+        title: "Erro ao salvar pagamentos",
         description: err instanceof Error ? err.message : "Tente novamente.",
         variant: "destructive",
       });
+    } finally {
+      setSalvandoPagamentos(false);
     }
   };
 
@@ -772,6 +782,24 @@ export default function EditarFichaV3() {
           description: "A ficha não tem cliente vinculado. Informe o telefone do cliente para salvar as tags.",
           variant: "destructive",
         });
+      }
+
+      // Pagamentos depois da ficha, fora da transação dela (plano, seção 3.1):
+      // se falhar, a ficha já está salva como sempre foi, e o vendedor fica na
+      // tela com os lançamentos pendentes para tentar de novo.
+      if (id && pagamentosPendentes.length > 0) {
+        try {
+          await lancarPagamentos({ fichaId: id }, pagamentosPendentes);
+          setPagamentosPendentes([]);
+        } catch (err) {
+          queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
+          toast({
+            title: "Ficha salva, pagamentos não",
+            description: (err instanceof Error ? err.message + ". " : "") + "Os lançamentos continuam na tela: salve de novo.",
+            variant: "destructive",
+          });
+          return;
+        }
       }
 
       queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
@@ -1487,9 +1515,7 @@ export default function EditarFichaV3() {
                             <span className="text-sm font-medium tabular-nums">
                               {pedido.valor_total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                             </span>
-                            <Badge variant={pedido.pago ? 'default' : 'secondary'} className="text-xs">
-                              {pedido.pago ? 'Pago' : 'Pendente'}
-                            </Badge>
+                            <SeloPedido pedidoId={pedido.id} total={pedido.valor_total} />
                           </div>
                         </div>
                       </AccordionTrigger>
@@ -1504,12 +1530,7 @@ export default function EditarFichaV3() {
                               </span>
                             </div>
                           ))}
-                          {pedido.garantia != null && pedido.garantia > 0 && (
-                            <div className="flex items-center gap-1 text-xs text-muted-foreground pt-1">
-                              <DollarSign className="h-3 w-3" />
-                              Entrada: {pedido.garantia.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                            </div>
-                          )}
+                          <SaldoPedido pedidoId={pedido.id} total={pedido.valor_total} />
                           <Button
                             type="button"
                             size="sm"
@@ -1535,59 +1556,73 @@ export default function EditarFichaV3() {
               />
             </div>
 
-            {/* Pagamento */}
+            {/* Pagamento: valor e garantia seguem editáveis enquanto o núcleo
+                está aberto; o interruptor "Pago" deu lugar ao bloco de
+                pagamentos (IGO-943). */}
             <div className="space-y-4">
-              <h3 className="text-base font-semibold">Pagamento</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="valor">Valor (R$)</Label>
-                  <Input
-                    id="valor"
-                    name="valor"
-                    type="number"
-                    step="0.01"
-                    value={formData.valor}
-                    onChange={(e) => setFormData({ ...formData, valor: e.target.value })}
-                    placeholder="0,00"
-                    disabled={nucleoReadOnly}
-                  />
-                </div>
+              {!nucleoReadOnly && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="valor">Valor (R$)</Label>
+                    <Input
+                      id="valor"
+                      name="valor"
+                      type="number"
+                      step="0.01"
+                      value={formData.valor}
+                      onChange={(e) => setFormData({ ...formData, valor: e.target.value })}
+                      placeholder="0,00"
+                    />
+                  </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="garantia">Garantia (R$)</Label>
-                  <Input
-                    id="garantia"
-                    name="garantia"
-                    type="number"
-                    step="0.01"
-                    value={formData.garantia}
-                    onChange={(e) => setFormData({ ...formData, garantia: e.target.value })}
-                    placeholder="0,00"
-                    disabled={nucleoReadOnly}
-                  />
+                  <div className="space-y-2">
+                    <Label htmlFor="garantia">Garantia (R$)</Label>
+                    <Input
+                      id="garantia"
+                      name="garantia"
+                      type="number"
+                      step="0.01"
+                      value={formData.garantia}
+                      onChange={(e) => setFormData({ ...formData, garantia: e.target.value })}
+                      placeholder="0,00"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center space-x-2">
-                <Switch
-                  id="pago"
-                  checked={formData.pago}
-                  // Pago é mão-única: pode ir de "não pago" → "pago", nunca o contrário.
-                  // Já pago + (lançada ou ficha de outro vendedor) = travado.
-                  disabled={(nucleoBloqueado || soLeituraDono) && formData.pago}
-                  onCheckedChange={(checked) => {
-                    if ((nucleoBloqueado || soLeituraDono) && !checked) return;
-                    // Ficha de outro vendedor: só o campo `pago` pode mudar, e isso
-                    // passa pela RPC marcar_ficha_paga (a RLS bloqueia UPDATE direto).
-                    if (soLeituraDono) {
-                      if (checked) handleMarcarPago();
-                      return;
-                    }
-                    setFormData({ ...formData, pago: checked });
-                  }}
+              {ficha && ficha.status !== 'avulso' && (
+                <BlocoPagamentos
+                  titulo="Pagamento"
+                  rotuloTotal="Valor total da ficha"
+                  // Núcleo aberto: o que está digitado (ainda não salvo). Travado:
+                  // o que o banco tem, que é o que o selo do banco usa.
+                  total={nucleoReadOnly
+                    ? Number(pagamentosFicha.data?.total_venda ?? ficha.valor ?? 0)
+                    : (lerValorBR(String(formData.valor ?? '')) ?? 0)}
+                  garantiaLida={nucleoReadOnly
+                    ? Number(pagamentosFicha.data?.garantia_lida ?? 0)
+                    : (lerValorBR(String(formData.garantia ?? '')) ?? 0)}
+                  salvos={pagamentosFicha.data?.pagamentos ?? []}
+                  pendentes={pagamentosPendentes}
+                  onPendentesChange={setPagamentosPendentes}
+                  nomeUsuario={profile?.nome}
+                  carregando={pagamentosFicha.isLoading}
+                  erroLeitura={pagamentosFicha.error ? (pagamentosFicha.error as Error).message : null}
+                  desabilitado={loading || salvandoPagamentos}
+                  rodape={soLeituraDono && pagamentosPendentes.length > 0 ? (
+                    <Button
+                      type="button"
+                      variant="success"
+                      className="w-full"
+                      onClick={salvarSoPagamentos}
+                      disabled={salvandoPagamentos}
+                    >
+                      {salvandoPagamentos && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Salvar pagamentos
+                    </Button>
+                  ) : undefined}
                 />
-                <Label htmlFor="pago">Pagamento realizado</Label>
-              </div>
+              )}
 
               {isAdmin && !jaLancada && (
                 <div className="space-y-2">

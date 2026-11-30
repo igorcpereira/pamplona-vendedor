@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -21,7 +21,7 @@ const authState = {
 };
 
 let fichaMock: Record<string, unknown> = {};
-const rpcMock = vi.fn(() => Promise.resolve({ data: null, error: null }));
+const rpcMock = vi.fn((_fn: string, _args?: unknown) => Promise.resolve({ data: null as unknown, error: null }));
 
 // ---------------------------------------------------------------------------
 // Mocks de módulos
@@ -149,6 +149,12 @@ function baseFicha(overrides: Record<string, unknown>) {
   };
 }
 
+// O primeiro render pagava o import da tela dentro dos 5 s do teste e,
+// com a suíte inteira em paralelo, estourava. Aquecer aqui tira o custo dele.
+beforeAll(async () => {
+  await import("./EditarFichaV3");
+}, 30000);
+
 beforeEach(() => {
   authState.user = { id: USER_A };
   authState.activeUnidade = { role: "vendedor" };
@@ -213,17 +219,34 @@ describe("EditarFichaV3 — ficha de OUTRO vendedor (requisitos a/b/d)", () => {
     expect(await screen.findByRole("button", { name: /Adicionar Prova/i })).toBeEnabled();
   });
 
-  it("(d) marcar pago chama a RPC marcar_ficha_paga com o id da ficha", async () => {
+  // IGO-943: o interruptor "Pago" (marcar_ficha_paga) deu lugar ao bloco de
+  // pagamentos. Na ficha de outro vendedor não há "Salvar", então o bloco tem
+  // o próprio botão, e ele grava só pela RPC nova.
+  it("(d) lança pagamento e grava por pagamentos_lancar, sem marcar_ficha_paga", async () => {
+    rpcMock.mockImplementation((fn: string) =>
+      Promise.resolve({
+        data: fn === "pagamentos_da_venda"
+          ? { total_venda: 100, garantia_lida: 0, recebido: 0, valor_aberto: 100, selo: "em_aberto", pagamentos: [] }
+          : ["pag-1"],
+        error: null,
+      }),
+    );
     await renderFicha();
-    // espera carregar
     await screen.findByText("Ficha de outro vendedor");
 
-    const pagoSwitch = screen.getByRole("switch");
-    expect(pagoSwitch).toBeEnabled();
-    await userEvent.click(pagoSwitch);
+    await userEvent.click(await screen.findByRole("button", { name: /Lançar Pagamento/i }));
+    await userEvent.click(screen.getByRole("button", { name: "PIX" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Salvar pagamentos" }));
 
     await waitFor(() => {
-      expect(rpcMock).toHaveBeenCalledWith("marcar_ficha_paga", { p_ficha_id: FICHA_ID });
+      expect(rpcMock).toHaveBeenCalledWith("pagamentos_lancar", {
+        p_ficha_id: FICHA_ID,
+        p_origem: "app_vendedor",
+        p_pagamentos: [{ forma: "pix", valor: 100, parcelas: 1, natureza: "pagamento" }],
+      });
     });
+    expect(rpcMock).not.toHaveBeenCalledWith("marcar_ficha_paga", expect.anything());
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 });
