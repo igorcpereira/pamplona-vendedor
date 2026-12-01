@@ -50,6 +50,22 @@ export function podeEditarFicha(
   return !!userId && userId === fichaVendedorId;
 }
 
+// Quem exclui ficha (IGO-943, decisão do Igor de 01/12/2026): só a gestão. O
+// autor vendedor perdeu o botão. Espelha `is_gestor_ou_acima()`, que guarda a
+// policy `fichas_delete` e a RPC `excluir_ficha` (migration 20261201120000).
+export function podeExcluirFicha(role: string | null | undefined): boolean {
+  return role === "gestor" || role === "admin" || role === "master";
+}
+
+// Texto para o toast quando `excluir_ficha` recusa. As recusas do banco já vêm
+// em português e dizem o que fazer ("Estorne ou inative os pagamentos antes
+// de excluir."); a de permissão ganha uma frase curta em vez do texto técnico.
+export function mensagemErroExclusaoFicha(erro: { code?: string; message?: string } | null | undefined): string {
+  if (erro?.code === "42501") return "Só a gestão pode excluir fichas.";
+  if (erro?.message) return erro.message;
+  return "Tente novamente.";
+}
+
 // Rótulo do botão principal de salvar da ficha: "Lançar Ficha" no primeiro
 // salvamento (ficha ainda pendente/erro) e "Atualizar Ficha" do segundo em diante.
 export function rotuloBotaoFicha(jaLancada: boolean): "Lançar Ficha" | "Atualizar Ficha" {

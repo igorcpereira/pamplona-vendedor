@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { podeEditarFicha, rotuloBotaoFicha } from "./utils";
+import { mensagemErroExclusaoFicha, podeEditarFicha, podeExcluirFicha, rotuloBotaoFicha } from "./utils";
 
 const A = "00000000-0000-0000-0000-00000000aaaa";
 const B = "00000000-0000-0000-0000-00000000bbbb";
@@ -66,5 +66,31 @@ describe("rotuloBotaoFicha (requisito e)", () => {
 
   it("do segundo em diante (já lançada) mostra 'Atualizar Ficha'", () => {
     expect(rotuloBotaoFicha(true)).toBe("Atualizar Ficha");
+  });
+});
+
+describe("podeExcluirFicha (IGO-943: só a gestão exclui)", () => {
+  it.each(["gestor", "admin", "master"])("%s exclui", (role) => {
+    expect(podeExcluirFicha(role)).toBe(true);
+  });
+
+  it.each(["vendedor", "administrativo", "franqueado", null, undefined])("%s não exclui", (role) => {
+    expect(podeExcluirFicha(role)).toBe(false);
+  });
+});
+
+describe("mensagemErroExclusaoFicha", () => {
+  it("recusa por pagamento ativo mostra o texto do banco", () => {
+    const message = "Esta venda tem pagamento ativo. Estorne ou inative os pagamentos antes de excluir.";
+    expect(mensagemErroExclusaoFicha({ code: "23503", message })).toBe(message);
+  });
+
+  it("recusa por permissão vira frase curta", () => {
+    expect(mensagemErroExclusaoFicha({ code: "42501", message: "Sem permissão para excluir fichas (requer gestor ou acima)." }))
+      .toBe("Só a gestão pode excluir fichas.");
+  });
+
+  it("sem erro conhecido pede para tentar de novo", () => {
+    expect(mensagemErroExclusaoFicha(null)).toBe("Tente novamente.");
   });
 });
