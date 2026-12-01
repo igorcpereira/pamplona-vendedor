@@ -69,13 +69,31 @@ describe("rotuloBotaoFicha (requisito e)", () => {
   });
 });
 
-describe("podeExcluirFicha (IGO-943: só a gestão exclui)", () => {
-  it.each(["gestor", "admin", "master"])("%s exclui", (role) => {
-    expect(podeExcluirFicha(role)).toBe(true);
+describe("podeExcluirFicha (IGO-943: gestão sempre, autor só pendente/erro)", () => {
+  it.each(["gestor", "admin", "master"])("%s exclui ficha lançada de qualquer vendedor", (role) => {
+    expect(podeExcluirFicha(role, A, B, "ativa")).toBe(true);
   });
 
-  it.each(["vendedor", "administrativo", "franqueado", null, undefined])("%s não exclui", (role) => {
-    expect(podeExcluirFicha(role)).toBe(false);
+  it.each(["pendente", "erro"])("autor exclui a própria ficha %s", (status) => {
+    expect(podeExcluirFicha("vendedor", A, A, status)).toBe(true);
+  });
+
+  it.each(["ativa", "inativa", "avulso"])("autor NÃO exclui a própria ficha %s", (status) => {
+    expect(podeExcluirFicha("vendedor", A, A, status)).toBe(false);
+  });
+
+  it("vendedor NÃO exclui a ficha pendente de outro vendedor", () => {
+    expect(podeExcluirFicha("vendedor", A, B, "pendente")).toBe(false);
+  });
+
+  it("administrativo autor segue a regra do autor", () => {
+    expect(podeExcluirFicha("administrativo", A, A, "erro")).toBe(true);
+    expect(podeExcluirFicha("administrativo", A, B, "erro")).toBe(false);
+  });
+
+  it("sem usuário não exclui", () => {
+    expect(podeExcluirFicha("vendedor", null, null, "pendente")).toBe(false);
+    expect(podeExcluirFicha(undefined, undefined, A, "pendente")).toBe(false);
   });
 });
 
@@ -87,7 +105,7 @@ describe("mensagemErroExclusaoFicha", () => {
 
   it("recusa por permissão vira frase curta", () => {
     expect(mensagemErroExclusaoFicha({ code: "42501", message: "Sem permissão para excluir fichas (requer gestor ou acima)." }))
-      .toBe("Só a gestão pode excluir fichas.");
+      .toBe("Ficha lançada só a gestão exclui.");
   });
 
   it("sem erro conhecido pede para tentar de novo", () => {

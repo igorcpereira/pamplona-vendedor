@@ -243,9 +243,14 @@ const Fichas = () => {
   const { data: vendedores = [] } = useVendedoresUnidade();
   const vendedorNomes = useMemo(() => new Map(vendedores.map(v => [v.id, v.nome])), [vendedores]);
 
-  const { activeUnidade } = useAuth();
-  // Só a gestão exclui (IGO-943); o banco recusa os outros de qualquer jeito.
-  const podeExcluir = podeExcluirFicha(activeUnidade?.role);
+  const { user, activeUnidade } = useAuth();
+  // Gestão sempre; autor só na ficha pendente/erro (IGO-943). O banco recusa o
+  // resto de qualquer jeito.
+  const podeExcluir = useCallback(
+    (card: Pick<ProcessingCard, "vendedor_id" | "status">) =>
+      podeExcluirFicha(activeUnidade?.role, user?.id, card.vendedor_id, card.status),
+    [activeUnidade?.role, user?.id]
+  );
 
   const ehGlobal = ["gestor", "master"].includes(activeUnidade?.role ?? "");
 
@@ -425,7 +430,8 @@ const Fichas = () => {
 
   const handleConfirmDelete = async () => {
     if (!deletingCardId) return;
-    if (!podeExcluir) {
+    const alvo = cards.find(c => c.id === deletingCardId);
+    if (!alvo || !podeExcluir(alvo)) {
       setDeletingCardId(null);
       return;
     }
@@ -628,7 +634,7 @@ const Fichas = () => {
                       key={card.id}
                       card={card}
                       vendedorNome={card.vendedor_id ? vendedorNomes.get(card.vendedor_id) : undefined}
-                      podeExcluir={podeExcluir}
+                      podeExcluir={podeExcluir(card)}
                       onClick={handleCardClick}
                       onDelete={handleDeleteClick}
                     />
