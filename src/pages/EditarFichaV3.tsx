@@ -58,7 +58,8 @@ const seccoesComDados = (f: {
   if (f.paleto || f.calca || f.paleto_cor || f.lanificio_id || f.paleto_lanificio || f.paleto_categoria) {
     secoes.push('paleto-calca');
   }
-  if (f.camisa || f.camisa_fios || f.camisa_cor) secoes.push('camisa');
+  // Fios e cor ficam em "Informações adicionais" (01/12/2026); aqui só o número.
+  if (f.camisa) secoes.push('camisa');
   if (f.sapato || f.sapato_tipo) secoes.push('sapato');
   return secoes;
 };
@@ -109,6 +110,8 @@ export default function EditarFichaV3() {
 
   // Seções abertas do accordion "Detalhes do Item" (controlado).
   const [openSections, setOpenSections] = useState<string[]>([]);
+  // "Informações adicionais da ficha" começa fechado (design de 01/12/2026).
+  const [infoAdicionalAberta, setInfoAdicionalAberta] = useState(false);
   // Ref do bloco de lanifício/categoria — usado para scrollIntoView pelo botão dinâmico.
   const blocoLanificioRef = useRef<HTMLDivElement>(null);
 
@@ -1117,106 +1120,10 @@ export default function EditarFichaV3() {
                       </SelectContent>
                     </Select>
                   </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Status</Label>
-                    <Input
-                      id="status"
-                      name="status"
-                      value={formData.status === "pendente" ? "Pendente" : formData.status === "ativa" ? "Ativa" : formData.status === "erro" ? "Erro" : formData.status}
-                      disabled
-                      className="bg-muted"
-                    />
-                  </div>
                 </div>
               </div>
             </div>
 
-            <Separator />
-
-            {/* Datas */}
-            <div className="space-y-4">
-              <h3 className="text-base font-semibold">Datas</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label>Data de Retirada</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !formData.data_retirada && "text-muted-foreground"
-                        )}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {formData.data_retirada ? format(formData.data_retirada, "PPP", { locale: ptBR }) : "Selecione"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={formData.data_retirada}
-                        onSelect={(date) => setFormData({ ...formData, data_retirada: date })}
-                        locale={ptBR}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Data de Devolução</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !formData.data_devolucao && "text-muted-foreground"
-                        )}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {formData.data_devolucao ? format(formData.data_devolucao, "PPP", { locale: ptBR }) : "Selecione"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={formData.data_devolucao}
-                        onSelect={(date) => setFormData({ ...formData, data_devolucao: date })}
-                        locale={ptBR}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Data da Festa</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !formData.data_festa && "text-muted-foreground"
-                        )}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {formData.data_festa ? format(formData.data_festa, "PPP", { locale: ptBR }) : "Selecione"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={formData.data_festa}
-                        onSelect={(date) => setFormData({ ...formData, data_festa: date })}
-                        locale={ptBR}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              </div>
-            </div>
 
             <Separator />
 
@@ -1352,73 +1259,6 @@ export default function EditarFichaV3() {
                         placeholder="Número"
                         className="max-w-[160px]"
                       />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Fios</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {fiosCamisa.map(fio => (
-                          <Button
-                            key={fio}
-                            type="button"
-                            size="sm"
-                            variant={formData.camisa_fios === fio ? 'default' : 'outline'}
-                            onClick={() => setFormData({ ...formData, camisa_fios: formData.camisa_fios === fio ? null : fio })}
-                          >
-                            {fio}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Cor</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {coresCamisa.map(cor => (
-                          <Button
-                            key={cor}
-                            type="button"
-                            size="sm"
-                            variant={formData.camisa_cor === cor ? 'default' : 'outline'}
-                            onClick={() => setFormData({ ...formData, camisa_cor: formData.camisa_cor === cor ? null : cor })}
-                          >
-                            {cor}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-
-                {/* Sapato */}
-                <AccordionItem value="sapato" className="border rounded-md px-3">
-                  <AccordionTrigger className="hover:no-underline py-3 text-sm font-medium">
-                    Sapato
-                  </AccordionTrigger>
-                  <AccordionContent className="pb-4 space-y-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="sapato">Número</Label>
-                      <Input
-                        id="sapato"
-                        value={formData.sapato}
-                        onChange={(e) => setFormData({ ...formData, sapato: e.target.value })}
-                        placeholder="Número"
-                        className="max-w-[160px]"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Tipo</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {tiposSapato.map(tipo => (
-                          <Button
-                            key={tipo}
-                            type="button"
-                            size="sm"
-                            variant={formData.sapato_tipo === tipo ? 'default' : 'outline'}
-                            onClick={() => setFormData({ ...formData, sapato_tipo: formData.sapato_tipo === tipo ? null : tipo })}
-                          >
-                            {tipo}
-                          </Button>
-                        ))}
-                      </div>
                     </div>
                   </AccordionContent>
                 </AccordionItem>
@@ -1556,6 +1396,92 @@ export default function EditarFichaV3() {
               />
             </div>
 
+            {/* Tags */}
+            <div className="space-y-3">
+              <h3 className="text-base font-semibold">Tags</h3>
+
+              {/* Ficha de outro vendedor: as tags também ficam somente-leitura. */}
+              <fieldset disabled={soLeituraDono} className="contents">
+
+              {/* Tags principais (padrao = true) — botões on/off */}
+              {tagsPadrao.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {tagsPadrao.map((tag) => {
+                    const selected = formData.tags.some(t => t.id === tag.id);
+                    return (
+                      <Button
+                        key={tag.id}
+                        type="button"
+                        size="sm"
+                        variant={selected ? 'default' : 'outline'}
+                        onClick={() => handleToggleTag(tag)}
+                      >
+                        {tag.nome}
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Tags adicionais selecionadas */}
+              {tagsExtras.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {tagsExtras.map((tag) => (
+                    <Badge key={tag.id} variant="secondary" className="gap-1 pr-1">
+                      {tag.nome}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoverTag(tag.id)}
+                        className="rounded-full hover:bg-foreground/10 p-0.5"
+                        aria-label={`Remover tag ${tag.nome}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+
+              {/* Buscar outra tag — só tags existentes; criar é papel da gestão (CRM) */}
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    value={buscaTag}
+                    onChange={(e) => setBuscaTag(e.target.value)}
+                    placeholder="Buscar outra tag…"
+                    className="pl-9"
+                  />
+                </div>
+                {buscaTag.trim().length >= 2 && (
+                  <div className="rounded-md border border-border divide-y divide-border max-h-48 overflow-y-auto">
+                    {resultadosBuscaTag.length === 0 ? (
+                      <p className="px-3 py-2 text-sm text-muted-foreground">
+                        Nenhuma tag encontrada. Fale com seu gestor para adicionar novas tags.
+                      </p>
+                    ) : (
+                      resultadosBuscaTag.map((tag) => (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-muted/60"
+                          onClick={() => {
+                            handleToggleTag(tag);
+                            setBuscaTag("");
+                          }}
+                        >
+                          {tag.nome}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+              </fieldset>
+            </div>
+
+            <Separator />
+
             {/* Pagamento: valor e garantia seguem editáveis enquanto o núcleo
                 está aberto; o interruptor "Pago" deu lugar ao bloco de
                 pagamentos (IGO-943). */}
@@ -1641,91 +1567,6 @@ export default function EditarFichaV3() {
               )}
             </div>
 
-            <Separator />
-
-            {/* Tags */}
-            <div className="space-y-3">
-              <h3 className="text-base font-semibold">Tags</h3>
-
-              {/* Ficha de outro vendedor: as tags também ficam somente-leitura. */}
-              <fieldset disabled={soLeituraDono} className="contents">
-
-              {/* Tags principais (padrao = true) — botões on/off */}
-              {tagsPadrao.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {tagsPadrao.map((tag) => {
-                    const selected = formData.tags.some(t => t.id === tag.id);
-                    return (
-                      <Button
-                        key={tag.id}
-                        type="button"
-                        size="sm"
-                        variant={selected ? 'default' : 'outline'}
-                        onClick={() => handleToggleTag(tag)}
-                      >
-                        {tag.nome}
-                      </Button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Tags adicionais selecionadas */}
-              {tagsExtras.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {tagsExtras.map((tag) => (
-                    <Badge key={tag.id} variant="secondary" className="gap-1 pr-1">
-                      {tag.nome}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoverTag(tag.id)}
-                        className="rounded-full hover:bg-foreground/10 p-0.5"
-                        aria-label={`Remover tag ${tag.nome}`}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </Badge>
-                  ))}
-                </div>
-              )}
-
-              {/* Buscar outra tag — só tags existentes; criar é papel da gestão (CRM) */}
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    value={buscaTag}
-                    onChange={(e) => setBuscaTag(e.target.value)}
-                    placeholder="Buscar outra tag…"
-                    className="pl-9"
-                  />
-                </div>
-                {buscaTag.trim().length >= 2 && (
-                  <div className="rounded-md border border-border divide-y divide-border max-h-48 overflow-y-auto">
-                    {resultadosBuscaTag.length === 0 ? (
-                      <p className="px-3 py-2 text-sm text-muted-foreground">
-                        Nenhuma tag encontrada. Fale com seu gestor para adicionar novas tags.
-                      </p>
-                    ) : (
-                      resultadosBuscaTag.map((tag) => (
-                        <button
-                          key={tag.id}
-                          type="button"
-                          className="w-full text-left px-3 py-2 text-sm hover:bg-muted/60"
-                          onClick={() => {
-                            handleToggleTag(tag);
-                            setBuscaTag("");
-                          }}
-                        >
-                          {tag.nome}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-              </fieldset>
-            </div>
 
             {/* Botões de ação */}
             <div className="flex gap-3 pt-4">
@@ -1761,6 +1602,206 @@ export default function EditarFichaV3() {
                 )
               )}
             </div>
+
+            {/* Informações adicionais da ficha (IGO-943, design "Pamplona · Editar
+                Ficha", decisão do Igor de 01/12/2026): datas, status, fios e cor
+                da camisa e sapato saem do caminho do vendedor e ficam num bloco
+                que começa fechado, depois dos botões. O bloco só esconde: os
+                valores vivem no formData e vão no salvar, aberto ou fechado.
+                Fechado, o conteúdo nem é montado. Nenhuma validação do salvar
+                aponta campo daqui (código e lanifício/categoria ficam acima);
+                a que um dia apontar precisa abrir o bloco antes de focar. */}
+            <section className="border-t border-border">
+              <button
+                type="button"
+                aria-expanded={infoAdicionalAberta}
+                aria-controls="informacoes-adicionais"
+                onClick={() => setInfoAdicionalAberta(a => !a)}
+                className="flex h-11 w-full items-center justify-between text-sm text-muted-foreground"
+              >
+                Informações adicionais da ficha
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn("h-4 w-4 transition-transform", infoAdicionalAberta && "rotate-180")}
+                />
+              </button>
+              {infoAdicionalAberta && (
+                <div id="informacoes-adicionais" className="space-y-4 pb-2 pt-1">
+                  {/* Mesma trava do núcleo: ficha lançada ou de outro vendedor. */}
+                  <fieldset disabled={nucleoReadOnly} className="contents">
+                  {/* Datas */}
+                  <div className="space-y-4">
+                    <h3 className="text-base font-semibold">Datas</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-2">
+                        <Label>Data de Retirada</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                "w-full justify-start text-left font-normal",
+                                !formData.data_retirada && "text-muted-foreground"
+                              )}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" />
+                              {formData.data_retirada ? format(formData.data_retirada, "PPP", { locale: ptBR }) : "Selecione"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0">
+                            <Calendar
+                              mode="single"
+                              selected={formData.data_retirada}
+                              onSelect={(date) => setFormData({ ...formData, data_retirada: date })}
+                              locale={ptBR}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label>Data de Devolução</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                "w-full justify-start text-left font-normal",
+                                !formData.data_devolucao && "text-muted-foreground"
+                              )}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" />
+                              {formData.data_devolucao ? format(formData.data_devolucao, "PPP", { locale: ptBR }) : "Selecione"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0">
+                            <Calendar
+                              mode="single"
+                              selected={formData.data_devolucao}
+                              onSelect={(date) => setFormData({ ...formData, data_devolucao: date })}
+                              locale={ptBR}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label>Data da Festa</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                "w-full justify-start text-left font-normal",
+                                !formData.data_festa && "text-muted-foreground"
+                              )}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" />
+                              {formData.data_festa ? format(formData.data_festa, "PPP", { locale: ptBR }) : "Selecione"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0">
+                            <Calendar
+                              mode="single"
+                              selected={formData.data_festa}
+                              onSelect={(date) => setFormData({ ...formData, data_festa: date })}
+                              locale={ptBR}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="status">Status</Label>
+                    <Input
+                      id="status"
+                      name="status"
+                      value={formData.status === "pendente" ? "Pendente" : formData.status === "ativa" ? "Ativa" : formData.status === "erro" ? "Erro" : formData.status}
+                      disabled
+                      className="bg-muted"
+                    />
+                  </div>
+
+                  <h4 className="text-sm font-semibold pt-1">Camisa</h4>
+                  <div className="space-y-2">
+                    <Label>Fios</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {fiosCamisa.map(fio => (
+                        <Button
+                          key={fio}
+                          type="button"
+                          size="sm"
+                          variant={formData.camisa_fios === fio ? 'default' : 'outline'}
+                          onClick={() => setFormData({ ...formData, camisa_fios: formData.camisa_fios === fio ? null : fio })}
+                        >
+                          {fio}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Cor da Camisa</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {coresCamisa.map(cor => (
+                        <Button
+                          key={cor}
+                          type="button"
+                          size="sm"
+                          variant={formData.camisa_cor === cor ? 'default' : 'outline'}
+                          onClick={() => setFormData({ ...formData, camisa_cor: formData.camisa_cor === cor ? null : cor })}
+                        >
+                          {cor}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <Accordion
+                    type="multiple"
+                    value={openSections}
+                    onValueChange={setOpenSections}
+                  >
+                    {/* Sapato */}
+                    <AccordionItem value="sapato" className="border rounded-md px-3">
+                      <AccordionTrigger className="hover:no-underline py-3 text-sm font-medium">
+                        Sapato
+                      </AccordionTrigger>
+                      <AccordionContent className="pb-4 space-y-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="sapato">Número</Label>
+                          <Input
+                            id="sapato"
+                            value={formData.sapato}
+                            onChange={(e) => setFormData({ ...formData, sapato: e.target.value })}
+                            placeholder="Número"
+                            className="max-w-[160px]"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Tipo</Label>
+                          <div className="flex flex-wrap gap-2">
+                            {tiposSapato.map(tipo => (
+                              <Button
+                                key={tipo}
+                                type="button"
+                                size="sm"
+                                variant={formData.sapato_tipo === tipo ? 'default' : 'outline'}
+                                onClick={() => setFormData({ ...formData, sapato_tipo: formData.sapato_tipo === tipo ? null : tipo })}
+                              >
+                                {tipo}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      </AccordionContent>
+                    </AccordionItem>
+                  </Accordion>
+                  </fieldset>
+                </div>
+              )}
+            </section>
           </div>
         </div>
       </main>

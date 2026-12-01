@@ -74,6 +74,9 @@ vi.mock("@/hooks/useTagsAtivas", () => ({
 // Rastreia inserts por tabela — para afirmar que NÃO houve escrita em
 // relacao_cliente_tag no caso do descarte.
 const insertCalls: string[] = [];
+// Rastreia updates com o payload — para afirmar que campo escondido no bloco
+// "Informações adicionais" continua indo no salvar.
+const updateCalls: { table: string; payload: Record<string, unknown> }[] = [];
 
 // Chainable mínimo do supabase-js: todo método encadeável retorna o próprio
 // objeto; `.single()`/`await` resolvem para o resultado configurado.
@@ -88,7 +91,7 @@ function makeChain(table: string, result: { data: unknown; error: unknown }) {
     in: ret,
     limit: ret,
     delete: ret,
-    update: ret,
+    update: (payload: Record<string, unknown>) => { updateCalls.push({ table, payload }); return chain; },
     upsert: ret,
     insert: () => { insertCalls.push(table); return chain; },
     single: () => Promise.resolve(result),
@@ -160,6 +163,80 @@ beforeEach(() => {
   authState.activeUnidade = { role: "vendedor" };
   rpcMock.mockClear();
   insertCalls.length = 0;
+  updateCalls.length = 0;
+});
+
+// Design "Pamplona · Editar Ficha" (01/12/2026): datas, status, fios e cor da
+// camisa e sapato ficam num bloco no fim da tela, fechado. Ele só esconde.
+describe("EditarFichaV3 — Informações adicionais da ficha", () => {
+  const BOTAO = { name: /Informações adicionais da ficha/ };
+
+  it("começa fechado e abre pelo botão, com aria-expanded", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_A, status: "ativa" });
+    await renderFicha();
+
+    const botao = await screen.findByRole("button", BOTAO);
+    expect(botao).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Data de Retirada")).not.toBeInTheDocument();
+    expect(screen.queryByText("Fios")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Status")).not.toBeInTheDocument();
+
+    await userEvent.click(botao);
+    expect(botao).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Data de Retirada")).toBeInTheDocument();
+    expect(screen.getByText("Fios")).toBeInTheDocument();
+    expect(screen.getByText("Cor da Camisa")).toBeInTheDocument();
+    expect(screen.getByLabelText("Status")).toHaveValue("Ativa");
+  });
+
+  it("fechado, o salvar grava as datas, a camisa e o sapato que estão escondidos", async () => {
+    fichaMock = baseFicha({
+      vendedor_id: USER_A, status: "ativa",
+      data_retirada: "2026-12-10", data_devolucao: "2026-12-14", data_festa: "2026-12-12",
+      camisa: "3", camisa_fios: "140", camisa_cor: "Branco", sapato: "41", sapato_tipo: "Social",
+    });
+    await renderFicha();
+
+    expect(await screen.findByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByRole("button", { name: "Atualizar Ficha" }));
+
+    await waitFor(() => expect(updateCalls.some(u => u.table === "fichas")).toBe(true));
+    const gravado = updateCalls.find(u => u.table === "fichas")!.payload;
+    expect(gravado).toMatchObject({
+      data_retirada: "2026-12-10", data_devolucao: "2026-12-14", data_festa: "2026-12-12",
+      camisa: "3", camisa_fios: "140", camisa_cor: "Branco", sapato: "41", sapato_tipo: "Social",
+    });
+  });
+
+  it("validação com o bloco fechado: código vazio barra o salvar sem depender do bloco", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_A, status: "pendente", codigo_ficha: null, data_retirada: "2026-12-10" });
+    const { toast } = await import("@/hooks/use-toast");
+    vi.mocked(toast).mockClear();
+    await renderFicha();
+
+    expect(await screen.findByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByRole("button", { name: "Lançar Ficha" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(toast)).toHaveBeenCalledWith(
+        expect.objectContaining({ description: "Código da ficha é obrigatório" })
+      );
+    });
+    expect(updateCalls.filter(u => u.table === "fichas")).toHaveLength(0);
+    // O código mora no Cabeçalho, fora do bloco: ele continua fechado.
+    expect(screen.getByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("ficha de outro vendedor: dentro do bloco os campos seguem travados", async () => {
+    // Com as opções mockadas vazias, a tela mostra o valor que a ficha já tem.
+    fichaMock = baseFicha({ vendedor_id: USER_B, status: "ativa", camisa_fios: "140" });
+    await renderFicha();
+    await screen.findByText("Ficha de outro vendedor");
+
+    await userEvent.click(screen.getByRole("button", BOTAO));
+    expect(screen.getByRole("button", { name: "140" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: /Selecione/ })[0]).toBeDisabled();
+  });
 });
 
 describe("EditarFichaV3 — dono da ficha", () => {
