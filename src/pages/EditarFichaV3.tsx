@@ -40,29 +40,6 @@ import { lerValorBR, type PagamentoPendente } from "@/lib/pagamentos";
 
 const CATEGORIAS_ALUGUEL = ['Básico', 'Intermediário', 'Premium'] as const;
 
-// Quais campos preenchidos abrem cada seção do accordion de "Detalhes do Item".
-const seccoesComDados = (f: {
-  paleto?: string | null;
-  calca?: string | null;
-  paleto_cor?: string | null;
-  lanificio_id?: string | null;
-  paleto_lanificio?: string | null;
-  paleto_categoria?: string | null;
-  camisa?: string | null;
-  camisa_fios?: string | null;
-  camisa_cor?: string | null;
-  sapato?: string | null;
-  sapato_tipo?: string | null;
-}): string[] => {
-  const secoes: string[] = [];
-  if (f.paleto || f.calca || f.paleto_cor || f.lanificio_id || f.paleto_lanificio || f.paleto_categoria) {
-    secoes.push('paleto-calca');
-  }
-  // Fios e cor ficam em "Informações adicionais" (01/12/2026); aqui só o número.
-  if (f.camisa) secoes.push('camisa');
-  if (f.sapato || f.sapato_tipo) secoes.push('sapato');
-  return secoes;
-};
 
 
 
@@ -109,6 +86,9 @@ export default function EditarFichaV3() {
   const deletarProva = useDeletarProva(id);
 
   // Seções abertas do accordion "Detalhes do Item" (controlado).
+  // Seções de peças (Paletó/Calça, Camisa, Sapato) começam sempre fechadas,
+  // tenham dado ou não (Igor, 01/12/2026). Só a pendência de lanifício/categoria
+  // abre Paletó/Calça sozinha, para levar o vendedor ao campo que falta.
   const [openSections, setOpenSections] = useState<string[]>([]);
   // "Informações adicionais da ficha" começa fechado (design de 01/12/2026).
   const [infoAdicionalAberta, setInfoAdicionalAberta] = useState(false);
@@ -140,11 +120,6 @@ export default function EditarFichaV3() {
   // Núcleo (cadastro/peças/valores) fica read-only por status OU por não ser o dono.
   const nucleoReadOnly = nucleoBloqueado || soLeituraDono;
 
-  // Ficha lançada trava o accordion de "Detalhes do Item" (dentro do fieldset).
-  // Abre as seções para que os valores continuem visíveis mesmo sem poder editar.
-  useEffect(() => {
-    if (nucleoReadOnly) setOpenSections(['paleto-calca', 'camisa', 'sapato']);
-  }, [nucleoReadOnly]);
 
   const [formData, setFormData] = useState({
     nome_cliente: "",
@@ -285,9 +260,6 @@ export default function EditarFichaV3() {
           pago: fichaData.pago || false,
           tags: clienteTags,
         }));
-
-        // Abre as seções que já têm dado; ficha manual nova (tudo vazio) = tudo fechado.
-        setOpenSections(seccoesComDados(fichaData));
       } catch (error) {
         console.error('Erro ao carregar ficha:', error);
         navigate("/fichas");
@@ -372,15 +344,6 @@ export default function EditarFichaV3() {
             sapato_tipo: fichaAtualizada.sapato_tipo ?? prev.sapato_tipo,
             pago: fichaAtualizada.pago ?? prev.pago,
           }));
-
-          // O OCR preencheu campos: abre as seções que ganharam dado, sem fechar
-          // o que o usuário já tinha aberto (merge aditivo).
-          setOpenSections(prev => {
-            const novas = seccoesComDados(fichaAtualizada);
-            const merged = [...prev];
-            for (const s of novas) if (!merged.includes(s)) merged.push(s);
-            return merged;
-          });
 
           if (fichaAtualizada.status === 'erro' && fichaAtualizada.erro_etapa !== 'ficha_duplicada') {
             setIsProcessing(false);
@@ -1125,6 +1088,8 @@ export default function EditarFichaV3() {
             </div>
 
 
+            </fieldset>
+
             <Separator />
 
             {/* Detalhes do Item */}
@@ -1143,6 +1108,7 @@ export default function EditarFichaV3() {
                     Paletó / Calça
                   </AccordionTrigger>
                   <AccordionContent className="pb-4 space-y-4">
+                    <fieldset disabled={nucleoReadOnly} className="contents space-y-4">
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label htmlFor="paleto">Paletó</Label>
@@ -1241,6 +1207,7 @@ export default function EditarFichaV3() {
                         </div>
                       )}
                     </div>
+                    </fieldset>
                   </AccordionContent>
                 </AccordionItem>
 
@@ -1250,6 +1217,7 @@ export default function EditarFichaV3() {
                     Camisa
                   </AccordionTrigger>
                   <AccordionContent className="pb-4 space-y-4">
+                    <fieldset disabled={nucleoReadOnly} className="contents space-y-4">
                     <div className="space-y-2">
                       <Label htmlFor="camisa">Número</Label>
                       <Input
@@ -1260,12 +1228,11 @@ export default function EditarFichaV3() {
                         className="max-w-[160px]"
                       />
                     </div>
+                    </fieldset>
                   </AccordionContent>
                 </AccordionItem>
               </Accordion>
             </div>
-
-            </fieldset>
 
             <Separator />
 
@@ -1757,6 +1724,7 @@ export default function EditarFichaV3() {
                       ))}
                     </div>
                   </div>
+                  </fieldset>
 
                   <Accordion
                     type="multiple"
@@ -1769,6 +1737,7 @@ export default function EditarFichaV3() {
                         Sapato
                       </AccordionTrigger>
                       <AccordionContent className="pb-4 space-y-4">
+                        <fieldset disabled={nucleoReadOnly} className="contents space-y-4">
                         <div className="space-y-2">
                           <Label htmlFor="sapato">Número</Label>
                           <Input
@@ -1795,10 +1764,10 @@ export default function EditarFichaV3() {
                             ))}
                           </div>
                         </div>
+                        </fieldset>
                       </AccordionContent>
                     </AccordionItem>
                   </Accordion>
-                  </fieldset>
                 </div>
               )}
             </section>

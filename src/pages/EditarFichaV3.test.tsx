@@ -227,6 +227,27 @@ describe("EditarFichaV3 — Informações adicionais da ficha", () => {
     expect(screen.getByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("seções de peças começam fechadas mesmo com dado (Igor, 01/12)", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_A, status: "ativa", paleto: "50", calca: "48", camisa: "3", paleto_categoria: "Básico" });
+    await renderFicha();
+
+    expect(await screen.findByRole("button", { name: "Paletó / Calça" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Camisa" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByDisplayValue("50")).not.toBeInTheDocument();
+  });
+
+  it("ficha travada: a seção fechada abre e mostra o valor, sem deixar editar", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_B, status: "ativa", paleto: "50", paleto_categoria: "Básico" });
+    await renderFicha();
+    await screen.findByText("Ficha de outro vendedor");
+
+    const secao = screen.getByRole("button", { name: "Paletó / Calça" });
+    expect(secao).toBeEnabled();
+    await userEvent.click(secao);
+    expect(secao).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByDisplayValue("50")).toBeDisabled();
+  });
+
   it("ficha de outro vendedor: dentro do bloco os campos seguem travados", async () => {
     // Com as opções mockadas vazias, a tela mostra o valor que a ficha já tem.
     fichaMock = baseFicha({ vendedor_id: USER_B, status: "ativa", camisa_fios: "140" });
