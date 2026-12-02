@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { capitalizarNome, normalizarBusca, podeEditarFicha } from "@/lib/utils";
+import { capitalizarNome, mensagemErroExclusaoFicha, normalizarBusca, podeExcluirFicha } from "@/lib/utils";
+import { toast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import Logo from "@/components/Logo";
 import FiltrosFichas from "@/components/FiltrosFichas";
@@ -243,8 +244,11 @@ const Fichas = () => {
   const vendedorNomes = useMemo(() => new Map(vendedores.map(v => [v.id, v.nome])), [vendedores]);
 
   const { user, activeUnidade } = useAuth();
-  const podeEditar = useCallback(
-    (vendedorId?: string | null) => podeEditarFicha(activeUnidade?.role, user?.id, vendedorId),
+  // Gestão sempre; autor só na ficha pendente/erro (IGO-943). O banco recusa o
+  // resto de qualquer jeito.
+  const podeExcluir = useCallback(
+    (card: Pick<ProcessingCard, "vendedor_id" | "status">) =>
+      podeExcluirFicha(activeUnidade?.role, user?.id, card.vendedor_id, card.status),
     [activeUnidade?.role, user?.id]
   );
 
@@ -427,17 +431,32 @@ const Fichas = () => {
   const handleConfirmDelete = async () => {
     if (!deletingCardId) return;
     const alvo = cards.find(c => c.id === deletingCardId);
-    if (alvo && !podeEditar(alvo.vendedor_id)) {
+    if (!alvo || !podeExcluir(alvo)) {
       setDeletingCardId(null);
       return;
     }
+    // Pela RPC, e não mais por delete direto: é ela que arquiva em
+    // fichas_excluidas e aplica as regras de pagamento (recusa com pagamento
+    // ativo, inativa quando só há pagamento estornado ou inativo).
     try {
       const { supabase } = await import("@/integrations/supabase/client");
-      const { error } = await supabase.from('fichas').delete().eq('id', deletingCardId);
-      if (error) throw error;
+      const { error } = await supabase.rpc('excluir_ficha', { p_ficha_id: deletingCardId });
+      if (error) {
+        toast({
+          title: "Ficha não excluída",
+          description: mensagemErroExclusaoFicha(error),
+          variant: "destructive",
+        });
+        return;
+      }
       setCards(prev => prev.filter(card => card.id !== deletingCardId));
+      toast({ title: "Ficha excluída" });
     } catch (error) {
-      console.error('Erro ao deletar ficha:', error);
+      toast({
+        title: "Ficha não excluída",
+        description: error instanceof Error ? error.message : "Tente novamente.",
+        variant: "destructive",
+      });
     } finally {
       setDeletingCardId(null);
     }
@@ -615,7 +634,7 @@ const Fichas = () => {
                       key={card.id}
                       card={card}
                       vendedorNome={card.vendedor_id ? vendedorNomes.get(card.vendedor_id) : undefined}
-                      podeExcluir={podeEditar(card.vendedor_id)}
+                      podeExcluir={podeExcluir(card)}
                       onClick={handleCardClick}
                       onDelete={handleDeleteClick}
                     />

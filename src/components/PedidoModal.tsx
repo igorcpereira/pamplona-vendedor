@@ -2,9 +2,7 @@ import { useState, useEffect } from 'react';
 import { Loader2, Minus, Plus } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVendedoresUnidade } from '@/hooks/useVendedoresUnidade';
@@ -13,6 +11,9 @@ import { type TipoItemAvulso } from '@/hooks/useItensAvulsosFicha';
 import { useTiposItemAvulso } from '@/hooks/useTiposItemAvulso';
 import { toast } from '@/hooks/use-toast';
 import { useTravaSubmit } from '@/hooks/useTravaSubmit';
+import BlocoPagamentos from '@/components/pagamentos/BlocoPagamentos';
+import { usePagamentosVenda, useLancarPagamentos } from '@/hooks/usePagamentosVenda';
+import { lerValorBR, type PagamentoPendente } from '@/lib/pagamentos';
 
 // Capitaliza um slug como fallback quando o tipo não está na lista de registros.
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -31,7 +32,7 @@ const itemZerado = (tipo: TipoItemAvulso): ItemPedido => ({
 });
 
 export default function PedidoModal({ fichaId, pedido, open, onClose }: Props) {
-  const { user, activeUnidade } = useAuth();
+  const { user, profile, activeUnidade } = useAuth();
   const isAdmin = activeUnidade?.role === 'administrativo';
   const { data: vendedores = [] } = useVendedoresUnidade();
   const { data: tiposItem = [] } = useTiposItemAvulso();
@@ -54,27 +55,29 @@ export default function PedidoModal({ fichaId, pedido, open, onClose }: Props) {
     tiposItem.find((t) => t.slug === slug)?.nome ?? capitalize(slug);
 
   const [vendedorId, setVendedorId] = useState<string>('');
-  const [pago, setPago] = useState(false);
-  const [garantia, setGarantia] = useState('');
   const [valorTotal, setValorTotal] = useState('');
   const [itens, setItens] = useState<ItemPedido[]>([]);
+
+  // Pagamento do pedido (IGO-943): os campos "Garantia / Entrada" e "Pago"
+  // saíram; a entrada vira um pagamento lançado. O total fica travado depois de
+  // salvo, porque é sobre ele que o selo do pedido é calculado.
+  const pagamentosPedido = usePagamentosVenda(pedido ? { pedidoId: pedido.id } : undefined);
+  const lancarPagamentos = useLancarPagamentos();
+  const [pendentes, setPendentes] = useState<PagamentoPendente[]>([]);
 
   useEffect(() => {
     if (!open) return;
     if (pedido) {
       setVendedorId(pedido.vendedor_id);
-      setPago(pedido.pago);
-      setGarantia(pedido.garantia != null ? String(pedido.garantia) : '');
       setValorTotal(pedido.valor_total > 0 ? String(pedido.valor_total) : '');
       const mapa = new Map(pedido.itens.map((i) => [i.tipo_item, i]));
       setItens(tipos.map((t) => mapa.get(t) ?? itemZerado(t)));
     } else {
       setVendedorId(user?.id ?? '');
-      setPago(false);
-      setGarantia('');
       setValorTotal('');
       setItens(tipos.map(itemZerado));
     }
+    setPendentes([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pedido, user?.id, tiposItem]);
 
@@ -89,37 +92,57 @@ export default function PedidoModal({ fichaId, pedido, open, onClose }: Props) {
   };
 
   const handleSalvar = () => travarSubmit(async () => {
-    const garantiaNum = garantia ? parseFloat(garantia.replace(',', '.')) : null;
-    const valorTotalNum = valorTotal ? parseFloat(valorTotal.replace(',', '.')) : 0;
+    // Pedido salvo: total travado, vai o que o banco tem. "pago" e "garantia"
+    // seguem gravados como estavam: o salvar do pedido não muda (plano 3.1).
+    const valorTotalNum = pedido
+      ? pedido.valor_total
+      : (lerValorBR(valorTotal) ?? 0);
 
+    let pedidoId: string | undefined = pedido?.id;
     try {
       if (pedido) {
         await atualizarPedido.mutateAsync({
           pedidoId: pedido.id,
-          pago,
-          garantia: garantiaNum,
+          pago: pedido.pago,
+          garantia: pedido.garantia,
           valor_total: valorTotalNum,
           itens,
         });
-        toast({ title: 'Pedido atualizado' });
       } else {
-        await criarPedido.mutateAsync({
+        pedidoId = await criarPedido.mutateAsync({
           vendedor_id: isAdmin ? vendedorId : undefined,
-          pago,
-          garantia: garantiaNum,
+          pago: false,
+          garantia: null,
           valor_total: valorTotalNum,
           itens,
         });
-        toast({ title: 'Pedido criado' });
       }
-      onClose();
     } catch (err) {
       toast({
         title: 'Erro ao salvar pedido',
         description: err instanceof Error ? err.message : 'Tente novamente.',
         variant: 'destructive',
       });
+      return;
     }
+
+    // Pagamentos depois do pedido, fora da transação dele. Pedido novo que
+    // falhar aqui fecha mesmo assim: reabrir e salvar criaria outro pedido.
+    if (pedidoId && pendentes.length > 0) {
+      try {
+        await lancarPagamentos({ pedidoId }, pendentes);
+      } catch (err) {
+        toast({
+          title: 'Pedido salvo, pagamentos não',
+          description: (err instanceof Error ? err.message + '. ' : '') + 'Abra o pedido e lance de novo.',
+          variant: 'destructive',
+        });
+        onClose();
+        return;
+      }
+    }
+    toast({ title: pedido ? 'Pedido atualizado' : 'Pedido criado' });
+    onClose();
   });
 
   const isPending = criarPedido.isPending || atualizarPedido.isPending;
@@ -182,36 +205,19 @@ export default function PedidoModal({ fichaId, pedido, open, onClose }: Props) {
             })}
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="valorTotal">Valor Total (R$)</Label>
-            <Input
-              id="valorTotal"
-              type="number"
-              step="0.01"
-              min="0"
-              value={valorTotal}
-              onChange={(e) => setValorTotal(e.target.value)}
-              placeholder="0,00"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="garantia">Garantia / Entrada (R$)</Label>
-            <Input
-              id="garantia"
-              type="number"
-              step="0.01"
-              min="0"
-              value={garantia}
-              onChange={(e) => setGarantia(e.target.value)}
-              placeholder="0,00"
-            />
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Switch id="pago" checked={pago} onCheckedChange={setPago} />
-            <Label htmlFor="pago">Pago</Label>
-          </div>
+          <BlocoPagamentos
+            titulo="Pagamento do pedido"
+            rotuloTotal="Valor total do pedido"
+            total={pedido ? pedido.valor_total : (lerValorBR(valorTotal) ?? 0)}
+            totalEditavel={pedido ? undefined : { valor: valorTotal, onChange: setValorTotal }}
+            salvos={pagamentosPedido.data?.pagamentos ?? []}
+            pendentes={pendentes}
+            onPendentesChange={setPendentes}
+            nomeUsuario={profile?.nome}
+            carregando={!!pedido && pagamentosPedido.isLoading}
+            erroLeitura={pagamentosPedido.error ? (pagamentosPedido.error as Error).message : null}
+            desabilitado={isPending}
+          />
 
           <div className="flex gap-2 pt-2">
             <Button type="button" variant="outline" className="flex-1" onClick={onClose} disabled={isPending}>

@@ -4,7 +4,6 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVendedoresUnidade } from '@/hooks/useVendedoresUnidade';
@@ -14,6 +13,9 @@ import { type TipoItemAvulso } from '@/hooks/useItensAvulsosFicha';
 import { useTiposItemAvulso } from '@/hooks/useTiposItemAvulso';
 import { toast } from '@/hooks/use-toast';
 import { useTravaSubmit } from '@/hooks/useTravaSubmit';
+import BlocoPagamentos from '@/components/pagamentos/BlocoPagamentos';
+import { useLancarPagamentos } from '@/hooks/usePagamentosVenda';
+import { lerValorBR, type PagamentoPendente } from '@/lib/pagamentos';
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -59,8 +61,10 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
   const [telefoneCliente, setTelefoneCliente] = useState('');
   const [itens, setItens] = useState<ItemLocal[]>([]);
   const [valorTotal, setValorTotal] = useState('');
-  const [garantia, setGarantia] = useState('');
-  const [pago, setPago] = useState(false);
+  // "Garantia / Entrada" e "Pago" saíram (IGO-943): a entrada é um pagamento
+  // lançado no bloco, gravado no pedido depois que ele existe.
+  const [pendentes, setPendentes] = useState<PagamentoPendente[]>([]);
+  const lancarPagamentos = useLancarPagamentos();
   const [isPending, setIsPending] = useState(false);
   const travarSubmit = useTravaSubmit();
 
@@ -71,8 +75,7 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
     setTelefoneCliente('');
     setItens(itensZerados());
     setValorTotal('');
-    setGarantia('');
-    setPago(false);
+    setPendentes([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user?.id, tiposItem]);
 
@@ -97,8 +100,7 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
       const vid = isAdmin ? vendedorId : (user?.id ?? '');
       const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
       const codigoFicha = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-      const valorTotalNum = valorTotal ? parseFloat(valorTotal.replace(',', '.')) : 0;
-      const garantiaNum = garantia ? parseFloat(garantia.replace(',', '.')) : null;
+      const valorTotalNum = lerValorBR(valorTotal) ?? 0;
 
       const telefone13 = telefoneCliente ? toPhone13(telefoneCliente) : null;
 
@@ -151,8 +153,8 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
           ficha_id: ficha.id,
           vendedor_id: vid,
           unidade_id: profile?.unidade_id ?? null,
-          pago,
-          garantia: garantiaNum,
+          pago: false,
+          garantia: null,
           valor_total: 0,
         })
         .select('id')
@@ -183,6 +185,22 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
         .eq('id', pedido.id);
 
       queryClient.invalidateQueries({ queryKey: ['pedidos-mes'] });
+
+      // Pagamentos depois do pedido. Se falharem, o pedido já existe: fecha
+      // mesmo assim, porque salvar de novo criaria outro pedido avulso.
+      if (pendentes.length > 0) {
+        try {
+          await lancarPagamentos({ pedidoId: pedido.id }, pendentes);
+        } catch (err) {
+          toast({
+            title: 'Pedido salvo, pagamentos não',
+            description: (err instanceof Error ? err.message + '. ' : '') + 'Abra o pedido e lance de novo.',
+            variant: 'destructive',
+          });
+          onClose();
+          return;
+        }
+      }
 
       toast({ title: 'Pedido avulso criado!' });
       onClose();
@@ -275,36 +293,17 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
             })}
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="valorTotal">Valor Total (R$)</Label>
-            <Input
-              id="valorTotal"
-              type="number"
-              step="0.01"
-              min="0"
-              value={valorTotal}
-              onChange={(e) => setValorTotal(e.target.value)}
-              placeholder="0,00"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="garantia">Garantia / Entrada (R$)</Label>
-            <Input
-              id="garantia"
-              type="number"
-              step="0.01"
-              min="0"
-              value={garantia}
-              onChange={(e) => setGarantia(e.target.value)}
-              placeholder="0,00"
-            />
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Switch id="pago" checked={pago} onCheckedChange={setPago} />
-            <Label htmlFor="pago">Pago</Label>
-          </div>
+          <BlocoPagamentos
+            titulo="Pagamento do pedido"
+            rotuloTotal="Valor total do pedido"
+            total={lerValorBR(valorTotal) ?? 0}
+            totalEditavel={{ valor: valorTotal, onChange: setValorTotal }}
+            salvos={[]}
+            pendentes={pendentes}
+            onPendentesChange={setPendentes}
+            nomeUsuario={profile?.nome}
+            desabilitado={isPending}
+          />
 
           <div className="flex gap-2 pt-2">
             <Button type="button" variant="outline" className="flex-1" onClick={onClose} disabled={isPending}>

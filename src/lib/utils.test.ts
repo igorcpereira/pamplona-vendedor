@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { podeEditarFicha, rotuloBotaoFicha } from "./utils";
+import { mensagemErroExclusaoFicha, podeEditarFicha, podeExcluirFicha, rotuloBotaoFicha } from "./utils";
 
 const A = "00000000-0000-0000-0000-00000000aaaa";
 const B = "00000000-0000-0000-0000-00000000bbbb";
@@ -66,5 +66,49 @@ describe("rotuloBotaoFicha (requisito e)", () => {
 
   it("do segundo em diante (já lançada) mostra 'Atualizar Ficha'", () => {
     expect(rotuloBotaoFicha(true)).toBe("Atualizar Ficha");
+  });
+});
+
+describe("podeExcluirFicha (IGO-943: gestão sempre, autor só pendente/erro)", () => {
+  it.each(["gestor", "admin", "master"])("%s exclui ficha lançada de qualquer vendedor", (role) => {
+    expect(podeExcluirFicha(role, A, B, "ativa")).toBe(true);
+  });
+
+  it.each(["pendente", "erro"])("autor exclui a própria ficha %s", (status) => {
+    expect(podeExcluirFicha("vendedor", A, A, status)).toBe(true);
+  });
+
+  it.each(["ativa", "inativa", "avulso"])("autor NÃO exclui a própria ficha %s", (status) => {
+    expect(podeExcluirFicha("vendedor", A, A, status)).toBe(false);
+  });
+
+  it("vendedor NÃO exclui a ficha pendente de outro vendedor", () => {
+    expect(podeExcluirFicha("vendedor", A, B, "pendente")).toBe(false);
+  });
+
+  it("administrativo autor segue a regra do autor", () => {
+    expect(podeExcluirFicha("administrativo", A, A, "erro")).toBe(true);
+    expect(podeExcluirFicha("administrativo", A, B, "erro")).toBe(false);
+  });
+
+  it("sem usuário não exclui", () => {
+    expect(podeExcluirFicha("vendedor", null, null, "pendente")).toBe(false);
+    expect(podeExcluirFicha(undefined, undefined, A, "pendente")).toBe(false);
+  });
+});
+
+describe("mensagemErroExclusaoFicha", () => {
+  it("recusa por pagamento ativo mostra o texto do banco", () => {
+    const message = "Esta venda tem pagamento ativo. Estorne ou inative os pagamentos antes de excluir.";
+    expect(mensagemErroExclusaoFicha({ code: "23503", message })).toBe(message);
+  });
+
+  it("recusa por permissão vira frase curta", () => {
+    expect(mensagemErroExclusaoFicha({ code: "42501", message: "Sem permissão para excluir fichas (requer gestor ou acima)." }))
+      .toBe("Ficha lançada só a gestão exclui.");
+  });
+
+  it("sem erro conhecido pede para tentar de novo", () => {
+    expect(mensagemErroExclusaoFicha(null)).toBe("Tente novamente.");
   });
 });

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
-import { ArrowLeft, Image as ImageIcon, X, User, AlertTriangle, Plus, Trash2, Ruler, ShoppingBag, Pencil, ChevronDown, DollarSign, Search } from "lucide-react";
+import { ArrowLeft, Image as ImageIcon, X, User, AlertTriangle, Plus, Trash2, Ruler, ShoppingBag, Pencil, ChevronDown, Search } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CalendarIcon, Loader2 } from "lucide-react";
@@ -34,31 +33,13 @@ import { useLanificios } from "@/hooks/useLanificios";
 import { useOpcoesFicha } from "@/hooks/useOpcoesFicha";
 import { useTiposItemAvulso } from "@/hooks/useTiposItemAvulso";
 import PedidoModal from "@/components/PedidoModal";
+import BlocoPagamentos from "@/components/pagamentos/BlocoPagamentos";
+import { SeloPedido, SaldoPedido } from "@/components/pagamentos/ResumoPagamentoPedido";
+import { usePagamentosVenda, useLancarPagamentos } from "@/hooks/usePagamentosVenda";
+import { lerValorBR, type PagamentoPendente } from "@/lib/pagamentos";
 
 const CATEGORIAS_ALUGUEL = ['Básico', 'Intermediário', 'Premium'] as const;
 
-// Quais campos preenchidos abrem cada seção do accordion de "Detalhes do Item".
-const seccoesComDados = (f: {
-  paleto?: string | null;
-  calca?: string | null;
-  paleto_cor?: string | null;
-  lanificio_id?: string | null;
-  paleto_lanificio?: string | null;
-  paleto_categoria?: string | null;
-  camisa?: string | null;
-  camisa_fios?: string | null;
-  camisa_cor?: string | null;
-  sapato?: string | null;
-  sapato_tipo?: string | null;
-}): string[] => {
-  const secoes: string[] = [];
-  if (f.paleto || f.calca || f.paleto_cor || f.lanificio_id || f.paleto_lanificio || f.paleto_categoria) {
-    secoes.push('paleto-calca');
-  }
-  if (f.camisa || f.camisa_fios || f.camisa_cor) secoes.push('camisa');
-  if (f.sapato || f.sapato_tipo) secoes.push('sapato');
-  return secoes;
-};
 
 
 
@@ -90,6 +71,13 @@ export default function EditarFichaV3() {
   const { data: pedidos = [] } = usePedidosFicha(id);
   const { data: provas = [] } = useProvasFicha(id);
 
+  // Pagamentos (IGO-943). Os pendentes vivem aqui até o "Salvar", que grava a
+  // ficha pelo caminho de sempre e só depois chama pagamentos_lancar.
+  const pagamentosFicha = usePagamentosVenda(id ? { fichaId: id } : undefined);
+  const lancarPagamentos = useLancarPagamentos();
+  const [pagamentosPendentes, setPagamentosPendentes] = useState<PagamentoPendente[]>([]);
+  const [salvandoPagamentos, setSalvandoPagamentos] = useState(false);
+
   const { data: vendedores = [] } = useVendedoresUnidade();
   const { data: lanificios = [] } = useLanificios();
   const { data: opcoes } = useOpcoesFicha();
@@ -98,13 +86,18 @@ export default function EditarFichaV3() {
   const deletarProva = useDeletarProva(id);
 
   // Seções abertas do accordion "Detalhes do Item" (controlado).
+  // Seções de peças (Paletó/Calça, Camisa, Sapato) começam sempre fechadas,
+  // tenham dado ou não (Igor, 01/12/2026). Só a pendência de lanifício/categoria
+  // abre Paletó/Calça sozinha, para levar o vendedor ao campo que falta.
   const [openSections, setOpenSections] = useState<string[]>([]);
+  // "Informações adicionais da ficha" começa fechado (design de 01/12/2026).
+  const [infoAdicionalAberta, setInfoAdicionalAberta] = useState(false);
   // Ref do bloco de lanifício/categoria — usado para scrollIntoView pelo botão dinâmico.
   const blocoLanificioRef = useRef<HTMLDivElement>(null);
 
   // Ficha já lançada = fora de pendente/erro. Após o 1º lançamento a ficha entra
   // em "modo ações": qualquer vendedor da unidade pode lançar prova / pedido avulso,
-  // marcar como pago e adicionar tags, mas os campos-núcleo (cadastro/peças/valores)
+  // lançar pagamento e adicionar tags, mas os campos-núcleo (cadastro/peças/valores)
   // ficam travados nesta tela — alterações de cadastro passam pela tela do cliente.
   // A venda e a comissão continuam do vendedor original (vendedor_id não é reatribuído).
   const jaLancada = !!ficha && !['pendente', 'erro'].includes(ficha.status);
@@ -117,7 +110,7 @@ export default function EditarFichaV3() {
 
   // Ownership: um 'vendedor' só edita o núcleo da própria ficha. Ao abrir a ficha
   // de outro vendedor, a tela fica em modo somente-leitura do núcleo — mas ele ainda
-  // pode lançar provas/pedidos avulsos (marcados em seu nome) e marcar como pago.
+  // pode lançar provas/pedidos avulsos (marcados em seu nome) e lançar pagamento.
   // Gestor e master editam qualquer ficha. O administrativo edita enquanto a ficha
   // não foi lançada — é o que permite a ele atribuir a venda a outro vendedor no
   // seletor abaixo, já que nesse caso fichaVendedorId deixa de ser o id dele.
@@ -127,11 +120,6 @@ export default function EditarFichaV3() {
   // Núcleo (cadastro/peças/valores) fica read-only por status OU por não ser o dono.
   const nucleoReadOnly = nucleoBloqueado || soLeituraDono;
 
-  // Ficha lançada trava o accordion de "Detalhes do Item" (dentro do fieldset).
-  // Abre as seções para que os valores continuem visíveis mesmo sem poder editar.
-  useEffect(() => {
-    if (nucleoReadOnly) setOpenSections(['paleto-calca', 'camisa', 'sapato']);
-  }, [nucleoReadOnly]);
 
   const [formData, setFormData] = useState({
     nome_cliente: "",
@@ -272,9 +260,6 @@ export default function EditarFichaV3() {
           pago: fichaData.pago || false,
           tags: clienteTags,
         }));
-
-        // Abre as seções que já têm dado; ficha manual nova (tudo vazio) = tudo fechado.
-        setOpenSections(seccoesComDados(fichaData));
       } catch (error) {
         console.error('Erro ao carregar ficha:', error);
         navigate("/fichas");
@@ -359,15 +344,6 @@ export default function EditarFichaV3() {
             sapato_tipo: fichaAtualizada.sapato_tipo ?? prev.sapato_tipo,
             pago: fichaAtualizada.pago ?? prev.pago,
           }));
-
-          // O OCR preencheu campos: abre as seções que ganharam dado, sem fechar
-          // o que o usuário já tinha aberto (merge aditivo).
-          setOpenSections(prev => {
-            const novas = seccoesComDados(fichaAtualizada);
-            const merged = [...prev];
-            for (const s of novas) if (!merged.includes(s)) merged.push(s);
-            return merged;
-          });
 
           if (fichaAtualizada.status === 'erro' && fichaAtualizada.erro_etapa !== 'ficha_duplicada') {
             setIsProcessing(false);
@@ -513,24 +489,24 @@ export default function EditarFichaV3() {
     }
   };
 
-  // Marca a ficha de OUTRO vendedor como paga via RPC (marcar_ficha_paga).
-  // Usado só no modo somente-leitura por dono: a RLS bloqueia o UPDATE direto, e a
-  // RPC altera exclusivamente o campo `pago` (mão-única, escopo por unidade).
-  const handleMarcarPago = async () => {
-    if (!id) return;
+  // Grava só os pagamentos pendentes. Na ficha de outro vendedor não há
+  // "Salvar" (o núcleo é somente leitura), então o bloco ganha este botão; ele
+  // substitui o antigo "marcar como pago" (marcar_ficha_paga) no modo ações.
+  const salvarSoPagamentos = async () => {
+    if (!id || pagamentosPendentes.length === 0) return;
+    setSalvandoPagamentos(true);
     try {
-      const { error } = await supabase.rpc('marcar_ficha_paga', { p_ficha_id: id });
-      if (error) throw error;
-      setFormData((prev) => ({ ...prev, pago: true }));
-      setFicha((prev: any) => (prev ? { ...prev, pago: true } : prev));
-      queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
-      toast({ title: "Pagamento registrado" });
+      await lancarPagamentos({ fichaId: id }, pagamentosPendentes);
+      setPagamentosPendentes([]);
+      toast({ title: "Pagamentos salvos" });
     } catch (err) {
       toast({
-        title: "Erro ao marcar como pago",
+        title: "Erro ao salvar pagamentos",
         description: err instanceof Error ? err.message : "Tente novamente.",
         variant: "destructive",
       });
+    } finally {
+      setSalvandoPagamentos(false);
     }
   };
 
@@ -774,6 +750,24 @@ export default function EditarFichaV3() {
         });
       }
 
+      // Pagamentos depois da ficha, fora da transação dela (plano, seção 3.1):
+      // se falhar, a ficha já está salva como sempre foi, e o vendedor fica na
+      // tela com os lançamentos pendentes para tentar de novo.
+      if (id && pagamentosPendentes.length > 0) {
+        try {
+          await lancarPagamentos({ fichaId: id }, pagamentosPendentes);
+          setPagamentosPendentes([]);
+        } catch (err) {
+          queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
+          toast({
+            title: "Ficha salva, pagamentos não",
+            description: (err instanceof Error ? err.message + ". " : "") + "Os lançamentos continuam na tela: salve de novo.",
+            variant: "destructive",
+          });
+          return;
+        }
+      }
+
       queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
 
       if (cliente_id) {
@@ -948,7 +942,7 @@ export default function EditarFichaV3() {
                 <p className="text-sm font-medium">Ficha de outro vendedor</p>
                 <p className="text-xs text-muted-foreground mt-1">
                   Você pode visualizar esta ficha, mas não editar os dados dela. Aqui você ainda
-                  pode registrar prova, lançar pedido avulso (marcados em seu nome) e marcar como pago.
+                  pode registrar prova, lançar pedido avulso (marcados em seu nome) e lançar pagamento.
                 </p>
               </div>
             </div>
@@ -961,7 +955,7 @@ export default function EditarFichaV3() {
                 <p className="text-sm font-medium">Ficha já lançada</p>
                 <p className="text-xs text-muted-foreground mt-1">
                   Os dados de cadastro, peças e valores estão travados. Aqui você ainda pode
-                  registrar prova, lançar pedido avulso, marcar como pago e adicionar tags.
+                  registrar prova, lançar pedido avulso, lançar pagamento e adicionar tags.
                   Para alterar nome ou telefone, edite o cadastro do cliente.
                 </p>
               </div>
@@ -1089,106 +1083,12 @@ export default function EditarFichaV3() {
                       </SelectContent>
                     </Select>
                   </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Status</Label>
-                    <Input
-                      id="status"
-                      name="status"
-                      value={formData.status === "pendente" ? "Pendente" : formData.status === "ativa" ? "Ativa" : formData.status === "erro" ? "Erro" : formData.status}
-                      disabled
-                      className="bg-muted"
-                    />
-                  </div>
                 </div>
               </div>
             </div>
 
-            <Separator />
 
-            {/* Datas */}
-            <div className="space-y-4">
-              <h3 className="text-base font-semibold">Datas</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label>Data de Retirada</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !formData.data_retirada && "text-muted-foreground"
-                        )}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {formData.data_retirada ? format(formData.data_retirada, "PPP", { locale: ptBR }) : "Selecione"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={formData.data_retirada}
-                        onSelect={(date) => setFormData({ ...formData, data_retirada: date })}
-                        locale={ptBR}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Data de Devolução</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !formData.data_devolucao && "text-muted-foreground"
-                        )}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {formData.data_devolucao ? format(formData.data_devolucao, "PPP", { locale: ptBR }) : "Selecione"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={formData.data_devolucao}
-                        onSelect={(date) => setFormData({ ...formData, data_devolucao: date })}
-                        locale={ptBR}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Data da Festa</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !formData.data_festa && "text-muted-foreground"
-                        )}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {formData.data_festa ? format(formData.data_festa, "PPP", { locale: ptBR }) : "Selecione"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={formData.data_festa}
-                        onSelect={(date) => setFormData({ ...formData, data_festa: date })}
-                        locale={ptBR}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              </div>
-            </div>
+            </fieldset>
 
             <Separator />
 
@@ -1208,6 +1108,7 @@ export default function EditarFichaV3() {
                     Paletó / Calça
                   </AccordionTrigger>
                   <AccordionContent className="pb-4 space-y-4">
+                    <fieldset disabled={nucleoReadOnly} className="contents space-y-4">
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label htmlFor="paleto">Paletó</Label>
@@ -1306,6 +1207,7 @@ export default function EditarFichaV3() {
                         </div>
                       )}
                     </div>
+                    </fieldset>
                   </AccordionContent>
                 </AccordionItem>
 
@@ -1315,6 +1217,7 @@ export default function EditarFichaV3() {
                     Camisa
                   </AccordionTrigger>
                   <AccordionContent className="pb-4 space-y-4">
+                    <fieldset disabled={nucleoReadOnly} className="contents space-y-4">
                     <div className="space-y-2">
                       <Label htmlFor="camisa">Número</Label>
                       <Input
@@ -1325,79 +1228,11 @@ export default function EditarFichaV3() {
                         className="max-w-[160px]"
                       />
                     </div>
-                    <div className="space-y-2">
-                      <Label>Fios</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {fiosCamisa.map(fio => (
-                          <Button
-                            key={fio}
-                            type="button"
-                            size="sm"
-                            variant={formData.camisa_fios === fio ? 'default' : 'outline'}
-                            onClick={() => setFormData({ ...formData, camisa_fios: formData.camisa_fios === fio ? null : fio })}
-                          >
-                            {fio}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Cor</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {coresCamisa.map(cor => (
-                          <Button
-                            key={cor}
-                            type="button"
-                            size="sm"
-                            variant={formData.camisa_cor === cor ? 'default' : 'outline'}
-                            onClick={() => setFormData({ ...formData, camisa_cor: formData.camisa_cor === cor ? null : cor })}
-                          >
-                            {cor}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-
-                {/* Sapato */}
-                <AccordionItem value="sapato" className="border rounded-md px-3">
-                  <AccordionTrigger className="hover:no-underline py-3 text-sm font-medium">
-                    Sapato
-                  </AccordionTrigger>
-                  <AccordionContent className="pb-4 space-y-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="sapato">Número</Label>
-                      <Input
-                        id="sapato"
-                        value={formData.sapato}
-                        onChange={(e) => setFormData({ ...formData, sapato: e.target.value })}
-                        placeholder="Número"
-                        className="max-w-[160px]"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Tipo</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {tiposSapato.map(tipo => (
-                          <Button
-                            key={tipo}
-                            type="button"
-                            size="sm"
-                            variant={formData.sapato_tipo === tipo ? 'default' : 'outline'}
-                            onClick={() => setFormData({ ...formData, sapato_tipo: formData.sapato_tipo === tipo ? null : tipo })}
-                          >
-                            {tipo}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
+                    </fieldset>
                   </AccordionContent>
                 </AccordionItem>
               </Accordion>
             </div>
-
-            </fieldset>
 
             <Separator />
 
@@ -1487,9 +1322,7 @@ export default function EditarFichaV3() {
                             <span className="text-sm font-medium tabular-nums">
                               {pedido.valor_total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                             </span>
-                            <Badge variant={pedido.pago ? 'default' : 'secondary'} className="text-xs">
-                              {pedido.pago ? 'Pago' : 'Pendente'}
-                            </Badge>
+                            <SeloPedido pedidoId={pedido.id} total={pedido.valor_total} />
                           </div>
                         </div>
                       </AccordionTrigger>
@@ -1504,12 +1337,7 @@ export default function EditarFichaV3() {
                               </span>
                             </div>
                           ))}
-                          {pedido.garantia != null && pedido.garantia > 0 && (
-                            <div className="flex items-center gap-1 text-xs text-muted-foreground pt-1">
-                              <DollarSign className="h-3 w-3" />
-                              Entrada: {pedido.garantia.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                            </div>
-                          )}
+                          <SaldoPedido pedidoId={pedido.id} total={pedido.valor_total} />
                           <Button
                             type="button"
                             size="sm"
@@ -1534,79 +1362,6 @@ export default function EditarFichaV3() {
                 onClose={() => setPedidoModalOpen(false)}
               />
             </div>
-
-            {/* Pagamento */}
-            <div className="space-y-4">
-              <h3 className="text-base font-semibold">Pagamento</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="valor">Valor (R$)</Label>
-                  <Input
-                    id="valor"
-                    name="valor"
-                    type="number"
-                    step="0.01"
-                    value={formData.valor}
-                    onChange={(e) => setFormData({ ...formData, valor: e.target.value })}
-                    placeholder="0,00"
-                    disabled={nucleoReadOnly}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="garantia">Garantia (R$)</Label>
-                  <Input
-                    id="garantia"
-                    name="garantia"
-                    type="number"
-                    step="0.01"
-                    value={formData.garantia}
-                    onChange={(e) => setFormData({ ...formData, garantia: e.target.value })}
-                    placeholder="0,00"
-                    disabled={nucleoReadOnly}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center space-x-2">
-                <Switch
-                  id="pago"
-                  checked={formData.pago}
-                  // Pago é mão-única: pode ir de "não pago" → "pago", nunca o contrário.
-                  // Já pago + (lançada ou ficha de outro vendedor) = travado.
-                  disabled={(nucleoBloqueado || soLeituraDono) && formData.pago}
-                  onCheckedChange={(checked) => {
-                    if ((nucleoBloqueado || soLeituraDono) && !checked) return;
-                    // Ficha de outro vendedor: só o campo `pago` pode mudar, e isso
-                    // passa pela RPC marcar_ficha_paga (a RLS bloqueia UPDATE direto).
-                    if (soLeituraDono) {
-                      if (checked) handleMarcarPago();
-                      return;
-                    }
-                    setFormData({ ...formData, pago: checked });
-                  }}
-                />
-                <Label htmlFor="pago">Pagamento realizado</Label>
-              </div>
-
-              {isAdmin && !jaLancada && (
-                <div className="space-y-2">
-                  <Label>Vendedor responsável pela ficha</Label>
-                  <Select value={fichaVendedorId ?? ''} onValueChange={setFichaVendedorId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Selecione o vendedor" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {vendedores.map(v => (
-                        <SelectItem key={v.id} value={v.id}>{v.nome}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-            </div>
-
-            <Separator />
 
             {/* Tags */}
             <div className="space-y-3">
@@ -1692,6 +1447,94 @@ export default function EditarFichaV3() {
               </fieldset>
             </div>
 
+            <Separator />
+
+            {/* Pagamento: valor e garantia seguem editáveis enquanto o núcleo
+                está aberto; o interruptor "Pago" deu lugar ao bloco de
+                pagamentos (IGO-943). */}
+            <div className="space-y-4">
+              {!nucleoReadOnly && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="valor">Valor (R$)</Label>
+                    <Input
+                      id="valor"
+                      name="valor"
+                      type="number"
+                      step="0.01"
+                      value={formData.valor}
+                      onChange={(e) => setFormData({ ...formData, valor: e.target.value })}
+                      placeholder="0,00"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="garantia">Garantia (R$)</Label>
+                    <Input
+                      id="garantia"
+                      name="garantia"
+                      type="number"
+                      step="0.01"
+                      value={formData.garantia}
+                      onChange={(e) => setFormData({ ...formData, garantia: e.target.value })}
+                      placeholder="0,00"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {ficha && ficha.status !== 'avulso' && (
+                <BlocoPagamentos
+                  titulo="Pagamento"
+                  rotuloTotal="Valor total da ficha"
+                  // Núcleo aberto: o que está digitado (ainda não salvo). Travado:
+                  // o que o banco tem, que é o que o selo do banco usa.
+                  total={nucleoReadOnly
+                    ? Number(pagamentosFicha.data?.total_venda ?? ficha.valor ?? 0)
+                    : (lerValorBR(String(formData.valor ?? '')) ?? 0)}
+                  garantiaLida={nucleoReadOnly
+                    ? Number(pagamentosFicha.data?.garantia_lida ?? 0)
+                    : (lerValorBR(String(formData.garantia ?? '')) ?? 0)}
+                  salvos={pagamentosFicha.data?.pagamentos ?? []}
+                  pendentes={pagamentosPendentes}
+                  onPendentesChange={setPagamentosPendentes}
+                  nomeUsuario={profile?.nome}
+                  carregando={pagamentosFicha.isLoading}
+                  erroLeitura={pagamentosFicha.error ? (pagamentosFicha.error as Error).message : null}
+                  desabilitado={loading || salvandoPagamentos}
+                  rodape={soLeituraDono && pagamentosPendentes.length > 0 ? (
+                    <Button
+                      type="button"
+                      variant="success"
+                      className="w-full"
+                      onClick={salvarSoPagamentos}
+                      disabled={salvandoPagamentos}
+                    >
+                      {salvandoPagamentos && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Salvar pagamentos
+                    </Button>
+                  ) : undefined}
+                />
+              )}
+
+              {isAdmin && !jaLancada && (
+                <div className="space-y-2">
+                  <Label>Vendedor responsável pela ficha</Label>
+                  <Select value={fichaVendedorId ?? ''} onValueChange={setFichaVendedorId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione o vendedor" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {vendedores.map(v => (
+                        <SelectItem key={v.id} value={v.id}>{v.nome}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+
+
             {/* Botões de ação */}
             <div className="flex gap-3 pt-4">
               <Button
@@ -1726,6 +1569,208 @@ export default function EditarFichaV3() {
                 )
               )}
             </div>
+
+            {/* Informações adicionais da ficha (IGO-943, design "Pamplona · Editar
+                Ficha", decisão do Igor de 01/12/2026): datas, status, fios e cor
+                da camisa e sapato saem do caminho do vendedor e ficam num bloco
+                que começa fechado, depois dos botões. O bloco só esconde: os
+                valores vivem no formData e vão no salvar, aberto ou fechado.
+                Fechado, o conteúdo nem é montado. Nenhuma validação do salvar
+                aponta campo daqui (código e lanifício/categoria ficam acima);
+                a que um dia apontar precisa abrir o bloco antes de focar. */}
+            <section className="border-t border-border">
+              <button
+                type="button"
+                aria-expanded={infoAdicionalAberta}
+                aria-controls="informacoes-adicionais"
+                onClick={() => setInfoAdicionalAberta(a => !a)}
+                className="flex h-11 w-full items-center justify-between text-sm text-muted-foreground"
+              >
+                Informações adicionais da ficha
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn("h-4 w-4 transition-transform", infoAdicionalAberta && "rotate-180")}
+                />
+              </button>
+              {infoAdicionalAberta && (
+                <div id="informacoes-adicionais" className="space-y-4 pb-2 pt-1">
+                  {/* Mesma trava do núcleo: ficha lançada ou de outro vendedor. */}
+                  <fieldset disabled={nucleoReadOnly} className="contents">
+                  {/* Datas */}
+                  <div className="space-y-4">
+                    <h3 className="text-base font-semibold">Datas</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-2">
+                        <Label>Data de Retirada</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                "w-full justify-start text-left font-normal",
+                                !formData.data_retirada && "text-muted-foreground"
+                              )}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" />
+                              {formData.data_retirada ? format(formData.data_retirada, "PPP", { locale: ptBR }) : "Selecione"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0">
+                            <Calendar
+                              mode="single"
+                              selected={formData.data_retirada}
+                              onSelect={(date) => setFormData({ ...formData, data_retirada: date })}
+                              locale={ptBR}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label>Data de Devolução</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                "w-full justify-start text-left font-normal",
+                                !formData.data_devolucao && "text-muted-foreground"
+                              )}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" />
+                              {formData.data_devolucao ? format(formData.data_devolucao, "PPP", { locale: ptBR }) : "Selecione"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0">
+                            <Calendar
+                              mode="single"
+                              selected={formData.data_devolucao}
+                              onSelect={(date) => setFormData({ ...formData, data_devolucao: date })}
+                              locale={ptBR}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label>Data da Festa</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                "w-full justify-start text-left font-normal",
+                                !formData.data_festa && "text-muted-foreground"
+                              )}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" />
+                              {formData.data_festa ? format(formData.data_festa, "PPP", { locale: ptBR }) : "Selecione"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0">
+                            <Calendar
+                              mode="single"
+                              selected={formData.data_festa}
+                              onSelect={(date) => setFormData({ ...formData, data_festa: date })}
+                              locale={ptBR}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="status">Status</Label>
+                    <Input
+                      id="status"
+                      name="status"
+                      value={formData.status === "pendente" ? "Pendente" : formData.status === "ativa" ? "Ativa" : formData.status === "erro" ? "Erro" : formData.status}
+                      disabled
+                      className="bg-muted"
+                    />
+                  </div>
+
+                  <h4 className="text-sm font-semibold pt-1">Camisa</h4>
+                  <div className="space-y-2">
+                    <Label>Fios</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {fiosCamisa.map(fio => (
+                        <Button
+                          key={fio}
+                          type="button"
+                          size="sm"
+                          variant={formData.camisa_fios === fio ? 'default' : 'outline'}
+                          onClick={() => setFormData({ ...formData, camisa_fios: formData.camisa_fios === fio ? null : fio })}
+                        >
+                          {fio}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Cor da Camisa</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {coresCamisa.map(cor => (
+                        <Button
+                          key={cor}
+                          type="button"
+                          size="sm"
+                          variant={formData.camisa_cor === cor ? 'default' : 'outline'}
+                          onClick={() => setFormData({ ...formData, camisa_cor: formData.camisa_cor === cor ? null : cor })}
+                        >
+                          {cor}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  </fieldset>
+
+                  <Accordion
+                    type="multiple"
+                    value={openSections}
+                    onValueChange={setOpenSections}
+                  >
+                    {/* Sapato */}
+                    <AccordionItem value="sapato" className="border rounded-md px-3">
+                      <AccordionTrigger className="hover:no-underline py-3 text-sm font-medium">
+                        Sapato
+                      </AccordionTrigger>
+                      <AccordionContent className="pb-4 space-y-4">
+                        <fieldset disabled={nucleoReadOnly} className="contents space-y-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="sapato">Número</Label>
+                          <Input
+                            id="sapato"
+                            value={formData.sapato}
+                            onChange={(e) => setFormData({ ...formData, sapato: e.target.value })}
+                            placeholder="Número"
+                            className="max-w-[160px]"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Tipo</Label>
+                          <div className="flex flex-wrap gap-2">
+                            {tiposSapato.map(tipo => (
+                              <Button
+                                key={tipo}
+                                type="button"
+                                size="sm"
+                                variant={formData.sapato_tipo === tipo ? 'default' : 'outline'}
+                                onClick={() => setFormData({ ...formData, sapato_tipo: formData.sapato_tipo === tipo ? null : tipo })}
+                              >
+                                {tipo}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                        </fieldset>
+                      </AccordionContent>
+                    </AccordionItem>
+                  </Accordion>
+                </div>
+              )}
+            </section>
           </div>
         </div>
       </main>

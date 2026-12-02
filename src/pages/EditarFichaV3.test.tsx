@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -21,7 +21,7 @@ const authState = {
 };
 
 let fichaMock: Record<string, unknown> = {};
-const rpcMock = vi.fn(() => Promise.resolve({ data: null, error: null }));
+const rpcMock = vi.fn((_fn: string, _args?: unknown) => Promise.resolve({ data: null as unknown, error: null }));
 
 // ---------------------------------------------------------------------------
 // Mocks de módulos
@@ -74,6 +74,9 @@ vi.mock("@/hooks/useTagsAtivas", () => ({
 // Rastreia inserts por tabela — para afirmar que NÃO houve escrita em
 // relacao_cliente_tag no caso do descarte.
 const insertCalls: string[] = [];
+// Rastreia updates com o payload — para afirmar que campo escondido no bloco
+// "Informações adicionais" continua indo no salvar.
+const updateCalls: { table: string; payload: Record<string, unknown> }[] = [];
 
 // Chainable mínimo do supabase-js: todo método encadeável retorna o próprio
 // objeto; `.single()`/`await` resolvem para o resultado configurado.
@@ -88,7 +91,7 @@ function makeChain(table: string, result: { data: unknown; error: unknown }) {
     in: ret,
     limit: ret,
     delete: ret,
-    update: ret,
+    update: (payload: Record<string, unknown>) => { updateCalls.push({ table, payload }); return chain; },
     upsert: ret,
     insert: () => { insertCalls.push(table); return chain; },
     single: () => Promise.resolve(result),
@@ -149,11 +152,112 @@ function baseFicha(overrides: Record<string, unknown>) {
   };
 }
 
+// O primeiro render pagava o import da tela dentro dos 5 s do teste e,
+// com a suíte inteira em paralelo, estourava. Aquecer aqui tira o custo dele.
+beforeAll(async () => {
+  await import("./EditarFichaV3");
+}, 30000);
+
 beforeEach(() => {
   authState.user = { id: USER_A };
   authState.activeUnidade = { role: "vendedor" };
   rpcMock.mockClear();
   insertCalls.length = 0;
+  updateCalls.length = 0;
+});
+
+// Design "Pamplona · Editar Ficha" (01/12/2026): datas, status, fios e cor da
+// camisa e sapato ficam num bloco no fim da tela, fechado. Ele só esconde.
+describe("EditarFichaV3 — Informações adicionais da ficha", () => {
+  const BOTAO = { name: /Informações adicionais da ficha/ };
+
+  it("começa fechado e abre pelo botão, com aria-expanded", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_A, status: "ativa" });
+    await renderFicha();
+
+    const botao = await screen.findByRole("button", BOTAO);
+    expect(botao).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Data de Retirada")).not.toBeInTheDocument();
+    expect(screen.queryByText("Fios")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Status")).not.toBeInTheDocument();
+
+    await userEvent.click(botao);
+    expect(botao).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Data de Retirada")).toBeInTheDocument();
+    expect(screen.getByText("Fios")).toBeInTheDocument();
+    expect(screen.getByText("Cor da Camisa")).toBeInTheDocument();
+    expect(screen.getByLabelText("Status")).toHaveValue("Ativa");
+  });
+
+  it("fechado, o salvar grava as datas, a camisa e o sapato que estão escondidos", async () => {
+    fichaMock = baseFicha({
+      vendedor_id: USER_A, status: "ativa",
+      data_retirada: "2026-12-10", data_devolucao: "2026-12-14", data_festa: "2026-12-12",
+      camisa: "3", camisa_fios: "140", camisa_cor: "Branco", sapato: "41", sapato_tipo: "Social",
+    });
+    await renderFicha();
+
+    expect(await screen.findByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByRole("button", { name: "Atualizar Ficha" }));
+
+    await waitFor(() => expect(updateCalls.some(u => u.table === "fichas")).toBe(true));
+    const gravado = updateCalls.find(u => u.table === "fichas")!.payload;
+    expect(gravado).toMatchObject({
+      data_retirada: "2026-12-10", data_devolucao: "2026-12-14", data_festa: "2026-12-12",
+      camisa: "3", camisa_fios: "140", camisa_cor: "Branco", sapato: "41", sapato_tipo: "Social",
+    });
+  });
+
+  it("validação com o bloco fechado: código vazio barra o salvar sem depender do bloco", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_A, status: "pendente", codigo_ficha: null, data_retirada: "2026-12-10" });
+    const { toast } = await import("@/hooks/use-toast");
+    vi.mocked(toast).mockClear();
+    await renderFicha();
+
+    expect(await screen.findByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByRole("button", { name: "Lançar Ficha" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(toast)).toHaveBeenCalledWith(
+        expect.objectContaining({ description: "Código da ficha é obrigatório" })
+      );
+    });
+    expect(updateCalls.filter(u => u.table === "fichas")).toHaveLength(0);
+    // O código mora no Cabeçalho, fora do bloco: ele continua fechado.
+    expect(screen.getByRole("button", BOTAO)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("seções de peças começam fechadas mesmo com dado (Igor, 01/12)", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_A, status: "ativa", paleto: "50", calca: "48", camisa: "3", paleto_categoria: "Básico" });
+    await renderFicha();
+
+    expect(await screen.findByRole("button", { name: "Paletó / Calça" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Camisa" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByDisplayValue("50")).not.toBeInTheDocument();
+  });
+
+  it("ficha travada: a seção fechada abre e mostra o valor, sem deixar editar", async () => {
+    fichaMock = baseFicha({ vendedor_id: USER_B, status: "ativa", paleto: "50", paleto_categoria: "Básico" });
+    await renderFicha();
+    await screen.findByText("Ficha de outro vendedor");
+
+    const secao = screen.getByRole("button", { name: "Paletó / Calça" });
+    expect(secao).toBeEnabled();
+    await userEvent.click(secao);
+    expect(secao).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByDisplayValue("50")).toBeDisabled();
+  });
+
+  it("ficha de outro vendedor: dentro do bloco os campos seguem travados", async () => {
+    // Com as opções mockadas vazias, a tela mostra o valor que a ficha já tem.
+    fichaMock = baseFicha({ vendedor_id: USER_B, status: "ativa", camisa_fios: "140" });
+    await renderFicha();
+    await screen.findByText("Ficha de outro vendedor");
+
+    await userEvent.click(screen.getByRole("button", BOTAO));
+    expect(screen.getByRole("button", { name: "140" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: /Selecione/ })[0]).toBeDisabled();
+  });
 });
 
 describe("EditarFichaV3 — dono da ficha", () => {
@@ -213,17 +317,34 @@ describe("EditarFichaV3 — ficha de OUTRO vendedor (requisitos a/b/d)", () => {
     expect(await screen.findByRole("button", { name: /Adicionar Prova/i })).toBeEnabled();
   });
 
-  it("(d) marcar pago chama a RPC marcar_ficha_paga com o id da ficha", async () => {
+  // IGO-943: o interruptor "Pago" (marcar_ficha_paga) deu lugar ao bloco de
+  // pagamentos. Na ficha de outro vendedor não há "Salvar", então o bloco tem
+  // o próprio botão, e ele grava só pela RPC nova.
+  it("(d) lança pagamento e grava por pagamentos_lancar, sem marcar_ficha_paga", async () => {
+    rpcMock.mockImplementation((fn: string) =>
+      Promise.resolve({
+        data: fn === "pagamentos_da_venda"
+          ? { total_venda: 100, garantia_lida: 0, recebido: 0, valor_aberto: 100, selo: "em_aberto", pagamentos: [] }
+          : ["pag-1"],
+        error: null,
+      }),
+    );
     await renderFicha();
-    // espera carregar
     await screen.findByText("Ficha de outro vendedor");
 
-    const pagoSwitch = screen.getByRole("switch");
-    expect(pagoSwitch).toBeEnabled();
-    await userEvent.click(pagoSwitch);
+    await userEvent.click(await screen.findByRole("button", { name: /Lançar Pagamento/i }));
+    await userEvent.click(screen.getByRole("button", { name: "PIX" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Salvar pagamentos" }));
 
     await waitFor(() => {
-      expect(rpcMock).toHaveBeenCalledWith("marcar_ficha_paga", { p_ficha_id: FICHA_ID });
+      expect(rpcMock).toHaveBeenCalledWith("pagamentos_lancar", {
+        p_ficha_id: FICHA_ID,
+        p_origem: "app_vendedor",
+        p_pagamentos: [{ forma: "pix", valor: 100, parcelas: 1, natureza: "pagamento" }],
+      });
     });
+    expect(rpcMock).not.toHaveBeenCalledWith("marcar_ficha_paga", expect.anything());
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 });
