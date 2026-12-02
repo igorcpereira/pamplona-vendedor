@@ -3,8 +3,7 @@
     "deploymentEnabled": {
       "**": false,
       "main": true,
-      "desenvolvimento": true,
-      "financeiro/pagamentos": true
+      "desenvolvimento": true
     }
   },
   "rewrites": [
