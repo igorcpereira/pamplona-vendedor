@@ -36,7 +36,7 @@ import PedidoModal from "@/components/PedidoModal";
 import BlocoPagamentos from "@/components/pagamentos/BlocoPagamentos";
 import { SeloPedido, SaldoPedido } from "@/components/pagamentos/ResumoPagamentoPedido";
 import { usePagamentosVenda, useLancarPagamentos } from "@/hooks/usePagamentosVenda";
-import { lerValorBR, type PagamentoPendente } from "@/lib/pagamentos";
+import { lerValorBR, vendaPagaSemValor, type PagamentoPendente } from "@/lib/pagamentos";
 
 const CATEGORIAS_ALUGUEL = ['Básico', 'Intermediário', 'Premium'] as const;
 
@@ -1496,6 +1496,7 @@ export default function EditarFichaV3() {
                     ? Number(pagamentosFicha.data?.garantia_lida ?? 0)
                     : (lerValorBR(String(formData.garantia ?? '')) ?? 0)}
                   salvos={pagamentosFicha.data?.pagamentos ?? []}
+                  pagaSemValor={vendaPagaSemValor(pagamentosFicha.data)}
                   pendentes={pagamentosPendentes}
                   onPendentesChange={setPagamentosPendentes}
                   nomeUsuario={profile?.nome}

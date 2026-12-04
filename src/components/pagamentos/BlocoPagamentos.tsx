@@ -25,6 +25,7 @@ import {
   formatarMoeda,
   lerValorBR,
   linhaLancamento,
+  autorPagamento,
   resumirVenda,
   rotuloForma,
   tetoDoLancamento,
@@ -63,6 +64,8 @@ interface Props {
   garantiaLida?: number;
   salvos: PagamentoSalvo[];
   pendentes: PagamentoPendente[];
+  /** Venda de total zero marcada como paga: vendaPagaSemValor(dados do banco). */
+  pagaSemValor?: boolean;
   onPendentesChange: (p: PagamentoPendente[]) => void;
   /** Nome de quem está lançando, para a linha "lançado por" dos pendentes. */
   nomeUsuario: string | null | undefined;
@@ -85,6 +88,7 @@ export default function BlocoPagamentos({
   garantiaLida = 0,
   salvos,
   pendentes,
+  pagaSemValor,
   onPendentesChange,
   nomeUsuario,
   carregando,
@@ -92,7 +96,7 @@ export default function BlocoPagamentos({
   desabilitado,
   rodape,
 }: Props) {
-  const resumo = resumirVenda({ total, garantiaLida, salvos, pendentes });
+  const resumo = resumirVenda({ total, garantiaLida, salvos, pendentes, pagaSemValor });
 
   const [modo, setModo] = useState<Modo | null>(null);
   const [forma, setForma] = useState<FormaPagamento>('credito');
@@ -339,7 +343,7 @@ function LinhaSalvo({ p }: { p: PagamentoSalvo }) {
         </div>
       </div>
       {det && <span className="text-[11px] text-muted-foreground">{det}</span>}
-      <span className="text-[11px] text-muted-foreground">{linhaLancamento(p.recebido_em, p.registrado_por_nome)}</span>
+      <span className="text-[11px] text-muted-foreground">{linhaLancamento(p.recebido_em, autorPagamento(p))}</span>
       {texto && caixa && (
         <div className={cn('mt-1 rounded-sm px-2.5 py-2 flex gap-2', caixa.cor)}>
           {/* Fundo claro fixo (design v38) pede texto escuro fixo: com as cores

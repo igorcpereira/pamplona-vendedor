@@ -17,7 +17,10 @@
  * O que NÃO faz: não decide permissão (o banco decide) nem grava nada.
  */
 
-export type FormaPagamento = 'credito' | 'debito' | 'pix' | 'dinheiro' | 'permuta';
+// `nao_informada` só existe nos pagamentos do lote retroativo da virada
+// (IGO-943, 04/12): o banco recusa essa forma em pagamentos_lancar, e por isso
+// ela não entra em FORMAS, a lista do formulário.
+export type FormaPagamento = 'credito' | 'debito' | 'pix' | 'dinheiro' | 'permuta' | 'nao_informada';
 export type SituacaoPagamento = 'ativo' | 'inativo' | 'estornado';
 export type NaturezaPagamento = 'garantia' | 'pagamento';
 export type Selo = 'aguardando_conferencia' | 'em_aberto' | 'pago_parcial' | 'pago_integral';
@@ -29,6 +32,14 @@ export const FORMAS: { valor: FormaPagamento; rotulo: string }[] = [
   { valor: 'dinheiro', rotulo: 'Dinheiro' },
   { valor: 'permuta', rotulo: 'Permuta' },
 ];
+
+const ROTULO_FORMA: Record<FormaPagamento, string> = {
+  ...(Object.fromEntries(FORMAS.map((f) => [f.valor, f.rotulo])) as Record<FormaPagamento, string>),
+  nao_informada: 'Não informada',
+};
+
+/** Autor do lote retroativo da virada: o banco grava `registrado_por` nulo só nele. */
+export const AUTOR_LOTE_VIRADA = 'Sistema (virada)';
 
 export const ROTULO_SELO: Record<Selo, string> = {
   aguardando_conferencia: 'Aguardando conferência',
@@ -64,6 +75,8 @@ export interface PagamentoSalvo {
   recebido_em: string;
   situacao: SituacaoPagamento;
   referencia: string | null;
+  /** Nulo só no lote retroativo da virada (check pagamentos_autor_ou_lote no banco). */
+  registrado_por: string | null;
   registrado_por_nome: string | null;
   ultima_operacao_gestao: OperacaoGestao | null;
 }
@@ -84,6 +97,8 @@ export interface EntradaResumo {
   garantiaLida: number;
   salvos: PagamentoSalvo[];
   pendentes: PagamentoPendente[];
+  /** Venda de total zero ou vazio marcada como paga (ver vendaPagaSemValor). */
+  pagaSemValor?: boolean;
 }
 
 export interface ResumoVenda {
@@ -105,7 +120,7 @@ export interface ResumoVenda {
 
 const centavos = (v: number) => Math.round(v * 100) / 100;
 
-export function resumirVenda({ total, garantiaLida, salvos, pendentes }: EntradaResumo): ResumoVenda {
+export function resumirVenda({ total, garantiaLida, salvos, pendentes, pagaSemValor = false }: EntradaResumo): ResumoVenda {
   const ativos = salvos.filter((p) => p.situacao === 'ativo');
   const recebido = centavos(
     ativos.reduce((s, p) => s + Number(p.valor), 0) + pendentes.reduce((s, p) => s + p.valor, 0),
@@ -120,6 +135,9 @@ export function resumirVenda({ total, garantiaLida, salvos, pendentes }: Entrada
 
   let selo: Selo;
   if (aConferir) selo = 'aguardando_conferencia';
+  // Venda paga de total zero (permuta antiga): o lote da virada não lança nada
+  // nela, e o banco a mostra paga (pagamentos_da_venda, 04/12). Mesma regra aqui.
+  else if (recebido === 0 && total <= 0 && pagaSemValor) selo = 'pago_integral';
   else if (recebido === 0) selo = 'em_aberto';
   else if (recebido < total) selo = 'pago_parcial';
   else selo = 'pago_integral';
@@ -200,8 +218,17 @@ export function formatarMoeda(v: number): string {
   return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\u00a0/g, ' ');
 }
 
+/**
+ * O banco diz se a venda está marcada como paga só pelo selo: com total <= 0,
+ * pagamentos_da_venda devolve pago_integral quando `pago` é verdadeiro. A tela
+ * não tem o `pago` em todos os lugares, e o selo do banco já é a regra.
+ */
+export function vendaPagaSemValor(d: { selo: Selo; total_venda: number } | null | undefined): boolean {
+  return !!d && d.selo === 'pago_integral' && Number(d.total_venda) <= 0;
+}
+
 export function rotuloForma(f: FormaPagamento | null | undefined): string {
-  return FORMAS.find((x) => x.valor === f)?.rotulo ?? String(f ?? '');
+  return (f && ROTULO_FORMA[f]) ?? String(f ?? '');
 }
 
 /** "Crédito em 3x" para o crédito parcelado; nada para o resto. */
@@ -217,6 +244,14 @@ export function formatarData(iso: string): string {
     return `${d}/${m}/${a}`;
   }
   return new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
+
+/**
+ * Quem lançou um pagamento salvo. Autor nulo é o lote da virada; autor sem nome
+ * é um perfil sem nome (ou removido), e aí vale o texto genérico de sempre.
+ */
+export function autorPagamento(p: Pick<PagamentoSalvo, 'registrado_por' | 'registrado_por_nome'>): string | null {
+  return p.registrado_por === null ? AUTOR_LOTE_VIRADA : p.registrado_por_nome;
 }
 
 export function linhaLancamento(dataIso: string, nome: string | null | undefined): string {

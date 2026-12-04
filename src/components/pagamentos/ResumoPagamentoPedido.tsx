@@ -7,13 +7,13 @@
  * o que o PedidoModal acabou de lançar (a chave de cache é a mesma).
  */
 import { usePagamentosVenda } from '@/hooks/usePagamentosVenda';
-import { formatarMoeda, resumirVenda } from '@/lib/pagamentos';
+import { formatarMoeda, resumirVenda, vendaPagaSemValor } from '@/lib/pagamentos';
 import { SeloPagamento } from './BlocoPagamentos';
 
 function useResumoPedido(pedidoId: string, total: number) {
   const { data } = usePagamentosVenda({ pedidoId });
   if (!data) return null;
-  return resumirVenda({ total, garantiaLida: 0, salvos: data.pagamentos, pendentes: [] });
+  return resumirVenda({ total, garantiaLida: 0, salvos: data.pagamentos, pendentes: [], pagaSemValor: vendaPagaSemValor(data) });
 }
 
 export function SeloPedido({ pedidoId, total }: { pedidoId: string; total: number }) {

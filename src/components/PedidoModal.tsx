@@ -13,7 +13,7 @@ import { toast } from '@/hooks/use-toast';
 import { useTravaSubmit } from '@/hooks/useTravaSubmit';
 import BlocoPagamentos from '@/components/pagamentos/BlocoPagamentos';
 import { usePagamentosVenda, useLancarPagamentos } from '@/hooks/usePagamentosVenda';
-import { lerValorBR, type PagamentoPendente } from '@/lib/pagamentos';
+import { lerValorBR, vendaPagaSemValor, type PagamentoPendente } from '@/lib/pagamentos';
 
 // Capitaliza um slug como fallback quando o tipo não está na lista de registros.
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -211,6 +211,7 @@ export default function PedidoModal({ fichaId, pedido, open, onClose }: Props) {
             total={pedido ? pedido.valor_total : (lerValorBR(valorTotal) ?? 0)}
             totalEditavel={pedido ? undefined : { valor: valorTotal, onChange: setValorTotal }}
             salvos={pagamentosPedido.data?.pagamentos ?? []}
+            pagaSemValor={vendaPagaSemValor(pagamentosPedido.data)}
             pendentes={pendentes}
             onPendentesChange={setPendentes}
             nomeUsuario={profile?.nome}
