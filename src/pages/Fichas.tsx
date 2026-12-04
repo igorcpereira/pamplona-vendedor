@@ -13,8 +13,7 @@ import { toast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import Logo from "@/components/Logo";
 import FiltrosFichas from "@/components/FiltrosFichas";
-import { useFichasProcessadas } from "@/hooks/useFichasProcessadas";
-import { usePedidosAvulsos } from "@/hooks/usePedidosAvulsos";
+import { useVendasListar, type AbaVendas, type ItemVenda } from "@/hooks/useVendasListar";
 import { useFiltrosFichas } from "@/hooks/useFiltrosFichas";
 import { useVendedoresUnidade } from "@/hooks/useVendedoresUnidade";
 import { useAuth } from "@/contexts/AuthContext";
@@ -142,60 +141,68 @@ function VirtualList<T>({ items, estimateSize, hasNext, fetchingNext, fetchNext,
 
 // ---- Cards memoizados ----
 
-interface FichaProcessadaCardProps {
-  ficha: any;
-  vendedorNome?: string;
-  onClick: (id: string) => void;
-}
-
-const FichaProcessadaCard = memo(({ ficha, vendedorNome, onClick }: FichaProcessadaCardProps) => (
-  <Card className="transition-all hover:shadow-md cursor-pointer" onClick={() => onClick(ficha.id)}>
-    <CardContent className="p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex-1 min-w-0 space-y-1">
-          <p className="font-semibold text-sm truncate">{capitalizarNome(ficha.nome_cliente ?? undefined)}</p>
-          <p className="text-xs text-muted-foreground truncate">Código: {ficha.codigo_ficha || "-"}</p>
-          {vendedorNome && <p className="text-xs text-muted-foreground truncate">Vendedor: {vendedorNome}</p>}
-        </div>
-        <div className="flex-shrink-0 space-y-1 text-center">
-          <p className="text-xs text-muted-foreground">{formatDate(ficha.created_at)}</p>
-          <p className="text-xs font-medium">{formatValor(ficha.valor)}</p>
-        </div>
-        <span className={`flex-shrink-0 inline-block px-2 py-1 text-xs font-medium rounded ${getTipoColor(ficha.tipo ?? undefined)}`}>
-          {ficha.tipo || "-"}
-        </span>
-      </div>
-    </CardContent>
-  </Card>
-));
-FichaProcessadaCard.displayName = "FichaProcessadaCard";
-
-interface PedidoAvulsoCardProps {
-  pedido: any;
+interface VendaCardProps {
+  item: ItemVenda;
+  aba: AbaVendas;
   onClick: (fichaId: string) => void;
 }
 
-const PedidoAvulsoCard = memo(({ pedido, onClick }: PedidoAvulsoCardProps) => (
-  <Card className="transition-all hover:shadow-md cursor-pointer" onClick={() => onClick(pedido.ficha_id)}>
-    <CardContent className="p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex-1 min-w-0 space-y-1">
-          <p className="font-semibold text-sm truncate">{capitalizarNome(pedido.nome_cliente ?? undefined)}</p>
-          <p className="text-xs text-muted-foreground truncate">Código: {pedido.codigo_ficha || "-"}</p>
-          {pedido.vendedor_nome && <p className="text-xs text-muted-foreground truncate">Vendedor: {pedido.vendedor_nome}</p>}
+// Um card para os dois tipos de item da listagem (IGO-943):
+//   - ficha: o valor é o total da ficha mais os pedidos ativos dela, com a
+//     contagem de pedidos embaixo, porque o pagamento único cobre o conjunto;
+//   - pedido: pedido de ficha-fantasma (o antigo "pedido avulso"), que abre a
+//     ficha-fantasma, como antes, e mantém o selo Pago / Não pago.
+// Na aba de pendência, o que importa é quanto falta: o card troca o selo pelo
+// valor em aberto, ou por "Garantia a conferir" quando é isso que segura a venda.
+const VendaCard = memo(({ item, aba, onClick }: VendaCardProps) => {
+  const ehPedido = item.tipo_item === "pedido";
+  const pendencia = aba === "pendencia_financeira";
+  return (
+    <Card className="transition-all hover:shadow-md cursor-pointer" onClick={() => onClick(item.ficha_id)}>
+      <CardContent className="p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex-1 min-w-0 space-y-1">
+            <p className="font-semibold text-sm truncate">{capitalizarNome(item.nome_cliente ?? undefined)}</p>
+            <p className="text-xs text-muted-foreground truncate">Código: {item.codigo_ficha || "-"}</p>
+            {item.vendedor_nome && <p className="text-xs text-muted-foreground truncate">Vendedor: {item.vendedor_nome}</p>}
+          </div>
+          <div className="flex-shrink-0 space-y-1 text-center">
+            <p className="text-xs text-muted-foreground">{formatDate(item.created_at)}</p>
+            <p className="text-xs font-medium">{formatValor(item.total)}</p>
+            {!ehPedido && item.qtd_pedidos > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                + {item.qtd_pedidos} {item.qtd_pedidos === 1 ? "pedido" : "pedidos"}
+              </p>
+            )}
+          </div>
+          <div className="flex-shrink-0 flex flex-col items-end gap-1">
+            {ehPedido ? (
+              <span className="inline-block px-2 py-1 text-xs font-medium rounded bg-amber-100 text-amber-800 border border-amber-200">
+                Pedido
+              </span>
+            ) : (
+              <span className={`inline-block px-2 py-1 text-xs font-medium rounded ${getTipoColor(item.tipo ?? undefined)}`}>
+                {item.tipo || "-"}
+              </span>
+            )}
+            {pendencia ? (
+              <span className="inline-block px-2 py-1 text-xs font-medium rounded bg-red-100 text-red-700 border border-red-200">
+                {item.aguardando_conferencia ? "Garantia a conferir" : `Em aberto ${formatValor(item.valor_aberto)}`}
+              </span>
+            ) : ehPedido ? (
+              <span className={`inline-block px-2 py-1 text-xs font-medium rounded ${item.pago ? "bg-green-100 text-green-700 border border-green-200" : "bg-red-100 text-red-700 border border-red-200"}`}>
+                {item.pago ? "Pago" : "Não pago"}
+              </span>
+            ) : null}
+          </div>
         </div>
-        <div className="flex-shrink-0 space-y-1 text-center">
-          <p className="text-xs text-muted-foreground">{formatDate(pedido.created_at)}</p>
-          <p className="text-xs font-medium">{formatValor(pedido.valor_total)}</p>
-        </div>
-        <span className={`flex-shrink-0 inline-block px-2 py-1 text-xs font-medium rounded ${pedido.pago ? "bg-green-100 text-green-700 border border-green-200" : "bg-red-100 text-red-700 border border-red-200"}`}>
-          {pedido.pago ? "Pago" : "Não pago"}
-        </span>
-      </div>
-    </CardContent>
-  </Card>
-));
-PedidoAvulsoCard.displayName = "PedidoAvulsoCard";
+      </CardContent>
+    </Card>
+  );
+});
+VendaCard.displayName = "VendaCard";
+
+const ABAS_VENDAS: AbaVendas[] = ["fichas_pedidos", "pendencia_financeira"];
 
 interface FichaPendenteCardProps {
   card: ProcessingCard;
@@ -235,7 +242,7 @@ FichaPendenteCard.displayName = "FichaPendenteCard";
 const Fichas = () => {
   const navigate = useNavigate();
   const [cards, setCards] = useState<ProcessingCard[]>([]);
-  const [activeFilter, setActiveFilter] = useState<string>("processada");
+  const [activeFilter, setActiveFilter] = useState<string>("fichas_pedidos");
   const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
   const [searchText, setSearchText] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
@@ -263,25 +270,16 @@ const Fichas = () => {
     return () => clearTimeout(t);
   }, [searchText]);
 
+  const abaVendas = ABAS_VENDAS.includes(activeFilter as AbaVendas) ? (activeFilter as AbaVendas) : null;
   const {
-    data: processadasData,
-    isLoading: processadasLoading,
-    isFetchingNextPage: processadasFetchingNext,
-    fetchNextPage: processadasFetchNext,
-    hasNextPage: processadasHasNext,
-  } = useFichasProcessadas(debouncedSearch, filtros, activeFilter === "processada");
+    data: vendasData,
+    isLoading: vendasLoading,
+    isFetchingNextPage: vendasFetchingNext,
+    fetchNextPage: vendasFetchNext,
+    hasNextPage: vendasHasNext,
+  } = useVendasListar(abaVendas ?? "fichas_pedidos", debouncedSearch, filtros, abaVendas !== null);
 
-  const fichasProcessadas = useMemo(() => processadasData?.pages.flat() ?? [], [processadasData]);
-
-  const {
-    data: avulsosData,
-    isLoading: avulsosLoading,
-    isFetchingNextPage: avulsosFetchingNext,
-    fetchNextPage: avulsosFetchNext,
-    hasNextPage: avulsosHasNext,
-  } = usePedidosAvulsos(debouncedSearch, filtros, activeFilter === "avulsos");
-
-  const pedidosAvulsos = useMemo(() => avulsosData?.pages.flat() ?? [], [avulsosData]);
+  const vendas = useMemo(() => vendasData?.pages.flat() ?? [], [vendasData]);
 
   useEffect(() => {
     let mounted = true;
@@ -510,18 +508,20 @@ const Fichas = () => {
               <TabsTrigger value="pendente" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:border-2 data-[state=active]:border-primary/50 py-2 text-xs">
                 Pendente ({pendenteCount})
               </TabsTrigger>
-              <TabsTrigger value="processada" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:border-2 data-[state=active]:border-primary/50 py-2 text-xs">
-                Processadas
+              <TabsTrigger value="fichas_pedidos" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:border-2 data-[state=active]:border-primary/50 py-2 text-xs">
+                Fichas e Pedidos
               </TabsTrigger>
-              <TabsTrigger value="avulsos" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:border-2 data-[state=active]:border-primary/50 py-2 text-xs">
-                Pedidos Avulsos
+              <TabsTrigger value="pendencia_financeira" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:border-2 data-[state=active]:border-primary/50 py-2 text-xs">
+                Pendência financeira
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          {activeFilter === "processada" ? (
+          {abaVendas ? (
             <>
               <div className="mb-4 flex items-center gap-2">
+                {/* O filtro de tipo vale para a ficha; com ele ligado, o pedido
+                    de ficha-fantasma (que não tem tipo) sai da lista. */}
                 <FiltrosFichas
                   filtros={filtros}
                   onChange={setFiltros}
@@ -538,81 +538,34 @@ const Fichas = () => {
                 </Button>
               </div>
 
-              {processadasLoading ? (
+              {vendasLoading ? (
                 <Card className="py-12">
                   <CardContent className="text-center">
                     <Loader2 className="w-6 h-6 animate-spin text-primary mx-auto" />
                   </CardContent>
                 </Card>
-              ) : fichasProcessadas.length === 0 ? (
+              ) : vendas.length === 0 ? (
                 <Card className="py-12">
                   <CardContent className="text-center">
                     <p className="text-muted-foreground">
-                      {debouncedSearch ? "Nenhum resultado encontrado." : "Nenhuma ficha processada ainda."}
+                      {debouncedSearch
+                        ? "Nenhum resultado encontrado."
+                        : abaVendas === "pendencia_financeira"
+                          ? "Nenhuma venda com valor em aberto."
+                          : "Nenhuma ficha ou pedido ainda."}
                     </p>
                   </CardContent>
                 </Card>
               ) : (
                 <VirtualList
-                  items={fichasProcessadas}
+                  items={vendas}
                   estimateSize={104}
-                  hasNext={!!processadasHasNext}
-                  fetchingNext={processadasFetchingNext}
-                  fetchNext={processadasFetchNext}
-                  getKey={(ficha) => ficha.id}
-                  renderItem={(ficha) => (
-                    <FichaProcessadaCard
-                      ficha={ficha}
-                      vendedorNome={ficha.vendedor_id ? vendedorNomes.get(ficha.vendedor_id) : undefined}
-                      onClick={handleCardClick}
-                    />
-                  )}
-                />
-              )}
-            </>
-          ) : activeFilter === "avulsos" ? (
-            <>
-              <div className="mb-4 flex items-center gap-2">
-                <FiltrosFichas
-                  filtros={filtros}
-                  onChange={setFiltros}
-                  mostrarTipo={false}
-                  mostrarUnidade={ehGlobal}
-                />
-                <Button
-                  variant={filtros.minhas ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFiltros({ ...filtros, minhas: !filtros.minhas })}
-                >
-                  <User className="w-4 h-4 mr-1.5" />
-                  Minhas fichas
-                </Button>
-              </div>
-
-              {avulsosLoading ? (
-                <Card className="py-12">
-                  <CardContent className="text-center">
-                    <Loader2 className="w-6 h-6 animate-spin text-primary mx-auto" />
-                  </CardContent>
-                </Card>
-              ) : pedidosAvulsos.length === 0 ? (
-                <Card className="py-12">
-                  <CardContent className="text-center">
-                    <p className="text-muted-foreground">
-                      {debouncedSearch ? "Nenhum resultado encontrado." : "Nenhum pedido avulso encontrado."}
-                    </p>
-                  </CardContent>
-                </Card>
-              ) : (
-                <VirtualList
-                  items={pedidosAvulsos}
-                  estimateSize={104}
-                  hasNext={!!avulsosHasNext}
-                  fetchingNext={avulsosFetchingNext}
-                  fetchNext={avulsosFetchNext}
-                  getKey={(pedido) => pedido.id}
-                  renderItem={(pedido) => (
-                    <PedidoAvulsoCard pedido={pedido} onClick={handleCardClick} />
+                  hasNext={!!vendasHasNext}
+                  fetchingNext={vendasFetchingNext}
+                  fetchNext={vendasFetchNext}
+                  getKey={(item) => `${item.tipo_item}:${item.id}`}
+                  renderItem={(item) => (
+                    <VendaCard item={item} aba={abaVendas} onClick={handleCardClick} />
                   )}
                 />
               )}

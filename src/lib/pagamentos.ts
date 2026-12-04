@@ -79,6 +79,45 @@ export interface PagamentoSalvo {
   registrado_por: string | null;
   registrado_por_nome: string | null;
   ultima_operacao_gestao: OperacaoGestao | null;
+  /**
+   * Só na leitura do conjunto da ficha (pagamentos_do_conjunto): a venda que
+   * recebeu esta parte e o grupo do lançamento dividido (nulo quando o
+   * pagamento foi lançado numa venda só).
+   */
+  venda_tipo?: 'ficha' | 'pedido';
+  venda_id?: string;
+  grupo_id?: string | null;
+}
+
+/** Uma venda do conjunto da ficha, como pagamentos_do_conjunto devolve. */
+export interface VendaDoConjunto {
+  tipo: 'ficha' | 'pedido';
+  id: string;
+  criado_em: string;
+  total: number;
+  recebido: number;
+  valor_aberto: number;
+  selo: Selo;
+}
+
+/** Parte de um lançamento dividido: quanto foi para cada venda. */
+export interface ParteDoGrupo {
+  venda_tipo: 'ficha' | 'pedido';
+  venda_id: string;
+  valor: number;
+}
+
+/**
+ * Um lançamento como o vendedor o fez: as partes de um mesmo grupo viram uma
+ * linha só, com o valor somado (Igor, 04/12). A linha leva os dados da
+ * primeira parte (forma, data, autor, situação); as partes de um grupo nascem
+ * iguais nisso, e inativar e estornar valem para o grupo inteiro no banco.
+ */
+export interface LancamentoAgrupado {
+  chave: string;
+  principal: PagamentoSalvo;
+  valor: number;
+  partes: ParteDoGrupo[];
 }
 
 /** Lançamento feito nesta tela e ainda não salvo (pode ser removido). */
@@ -225,6 +264,44 @@ export function formatarMoeda(v: number): string {
  */
 export function vendaPagaSemValor(d: { selo: Selo; total_venda: number } | null | undefined): boolean {
   return !!d && d.selo === 'pago_integral' && Number(d.total_venda) <= 0;
+}
+
+/**
+ * Junta as partes de cada grupo, mantendo a ordem de lançamento. Pagamento sem
+ * grupo fica sozinho. Só junta partes na mesma situação: se o banco um dia
+ * tiver um grupo com partes em situações diferentes, cada situação aparece na
+ * sua lista, em vez de esconder uma parte ativa dentro de uma estornada.
+ */
+export function agruparPagamentos(salvos: PagamentoSalvo[]): LancamentoAgrupado[] {
+  const saida: LancamentoAgrupado[] = [];
+  const porChave = new Map<string, LancamentoAgrupado>();
+  for (const p of salvos) {
+    const chave = p.grupo_id ? `${p.grupo_id}:${p.situacao}` : p.id;
+    const parte: ParteDoGrupo | null = p.venda_tipo && p.venda_id
+      ? { venda_tipo: p.venda_tipo, venda_id: p.venda_id, valor: Number(p.valor) }
+      : null;
+    const existente = porChave.get(chave);
+    if (existente) {
+      existente.valor = centavos(existente.valor + Number(p.valor));
+      if (parte) existente.partes.push(parte);
+      continue;
+    }
+    const novo: LancamentoAgrupado = { chave, principal: p, valor: Number(p.valor), partes: parte ? [parte] : [] };
+    porChave.set(chave, novo);
+    saida.push(novo);
+  }
+  return saida;
+}
+
+/**
+ * Rótulo de cada venda do conjunto: "Ficha" e "Pedido 1", "Pedido 2"... na
+ * ordem em que o banco divide (do pedido mais antigo para o mais novo).
+ */
+export function rotulosDasVendas(vendas: Pick<VendaDoConjunto, 'tipo' | 'id'>[]): Map<string, string> {
+  const m = new Map<string, string>();
+  let n = 0;
+  for (const v of vendas) m.set(v.id, v.tipo === 'ficha' ? 'Ficha' : `Pedido ${++n}`);
+  return m;
 }
 
 export function rotuloForma(f: FormaPagamento | null | undefined): string {

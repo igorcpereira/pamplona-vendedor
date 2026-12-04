@@ -14,7 +14,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import type { PagamentoPendente, PagamentoSalvo, Selo } from '@/lib/pagamentos';
+import type { PagamentoPendente, PagamentoSalvo, Selo, VendaDoConjunto } from '@/lib/pagamentos';
 
 export type VendaRef = { fichaId: string } | { pedidoId: string };
 
@@ -25,6 +25,11 @@ export interface PagamentosDaVenda {
   valor_aberto: number;
   selo: Selo;
   pagamentos: PagamentoSalvo[];
+}
+
+/** pagamentos_do_conjunto: a ficha mais os pedidos ativos dela, como uma compra só. */
+export interface PagamentosDoConjunto extends PagamentosDaVenda {
+  vendas: VendaDoConjunto[];
 }
 
 type RpcSolta = (
@@ -81,7 +86,69 @@ export const useLancarPagamentos = () => {
         })),
       });
       if (error) throw new Error(error.message);
-      await queryClient.invalidateQueries({ queryKey: chaveDaVenda(venda) });
+      // Prefixo inteiro: o pagamento de um pedido também muda o conjunto da
+      // ficha dele (pagamentos_do_conjunto), que fica sob a mesma raiz.
+      await queryClient.invalidateQueries({ queryKey: ['pagamentos-venda'] });
+      await queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
+      return (data as string[]) ?? [];
+    },
+    [queryClient],
+  );
+};
+
+const numerico = (p: PagamentoSalvo): PagamentoSalvo => ({ ...p, valor: Number(p.valor), parcelas: Number(p.parcelas) });
+
+/**
+ * Conjunto da ficha (IGO-943, 04/12). `versaoPedidos` entra na chave: criar,
+ * editar ou inativar um pedido muda o total do conjunto, e o modal do pedido
+ * só invalida a lista de pedidos.
+ */
+export const usePagamentosConjunto = (fichaId: string | undefined, versaoPedidos = '') => {
+  return useQuery({
+    queryKey: ['pagamentos-venda', `conjunto:${fichaId ?? 'nenhuma'}`, versaoPedidos],
+    queryFn: async (): Promise<PagamentosDoConjunto> => {
+      const { data, error } = await rpc('pagamentos_do_conjunto', { p_ficha_id: fichaId });
+      if (error) throw new Error(error.message);
+      const d = data as PagamentosDoConjunto;
+      return {
+        ...d,
+        total_venda: Number(d.total_venda),
+        garantia_lida: Number(d.garantia_lida),
+        recebido: Number(d.recebido),
+        valor_aberto: Number(d.valor_aberto),
+        vendas: (d.vendas ?? []).map((v) => ({
+          ...v, total: Number(v.total), recebido: Number(v.recebido), valor_aberto: Number(v.valor_aberto),
+        })),
+        pagamentos: (d.pagamentos ?? []).map(numerico),
+      };
+    },
+    enabled: !!fichaId,
+    staleTime: 30 * 1000,
+  });
+};
+
+/**
+ * Grava os pendentes do bloco da ficha por pagamentos_lancar_ficha: o banco
+ * divide cada pagamento entre a ficha e os pedidos ativos. Todos ou nenhum.
+ */
+export const useLancarPagamentosFicha = () => {
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (fichaId: string, pendentes: PagamentoPendente[]): Promise<string[]> => {
+      if (pendentes.length === 0) return [];
+      const { data, error } = await rpc('pagamentos_lancar_ficha', {
+        p_ficha_id: fichaId,
+        p_origem: 'app_vendedor',
+        p_pagamentos: pendentes.map((p) => ({
+          forma: p.forma,
+          valor: p.valor,
+          parcelas: p.parcelas,
+          natureza: p.natureza,
+        })),
+      });
+      if (error) throw new Error(error.message);
+      await queryClient.invalidateQueries({ queryKey: ['pagamentos-venda'] });
+      await queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
       return (data as string[]) ?? [];
     },
     [queryClient],

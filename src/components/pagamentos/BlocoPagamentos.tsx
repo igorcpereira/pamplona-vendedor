@@ -3,6 +3,11 @@
  * ficha (EditarFichaV3), no pedido da ficha (PedidoModal) e no pedido avulso
  * (PedidoAvulsoModal).
  *
+ * Na ficha com pedidos (04/12), o bloco mostra o conjunto: o total soma a
+ * ficha e os pedidos ativos (`vendas` traz o detalhe), a lista traz os
+ * pagamentos de todas as vendas, e as partes de um lançamento dividido viram
+ * uma linha só, com a divisão embaixo.
+ *
  * É controlado: quem usa guarda os pendentes e decide quando gravá-los (no
  * "Salvar" da tela, depois do salvar de sempre). O bloco só mostra o que está
  * salvo, recalcula selo e saldos com os pendentes (núcleo em lib/pagamentos) e
@@ -21,6 +26,7 @@ import { cn } from '@/lib/utils';
 import {
   FORMAS,
   ROTULO_SELO,
+  agruparPagamentos,
   detalheParcelas,
   formatarMoeda,
   lerValorBR,
@@ -33,6 +39,7 @@ import {
   validarLancamento,
   valorParaCampo,
   type FormaPagamento,
+  type LancamentoAgrupado,
   type NaturezaPagamento,
   type PagamentoPendente,
   type PagamentoSalvo,
@@ -74,6 +81,10 @@ interface Props {
   desabilitado?: boolean;
   /** Ação extra no pé do bloco (ex.: "Salvar pagamentos" na ficha de outro vendedor). */
   rodape?: React.ReactNode;
+  /** Ficha com pedidos: o detalhe do total, uma linha por venda. */
+  vendas?: { rotulo: string; total: number }[];
+  /** Rótulo da venda de cada parte de um lançamento dividido, pelo id da venda. */
+  rotulosVenda?: Map<string, string>;
 }
 
 type Modo = 'conferir' | 'lancar';
@@ -95,6 +106,8 @@ export default function BlocoPagamentos({
   erroLeitura,
   desabilitado,
   rodape,
+  vendas,
+  rotulosVenda,
 }: Props) {
   const resumo = resumirVenda({ total, garantiaLida, salvos, pendentes, pagaSemValor });
 
@@ -128,8 +141,8 @@ export default function BlocoPagamentos({
     setErro(null);
   };
 
-  const ativos = salvos.filter((s) => s.situacao === 'ativo');
-  const foraDaSoma = salvos.filter((s) => s.situacao !== 'ativo');
+  const ativos = agruparPagamentos(salvos.filter((s) => s.situacao === 'ativo'));
+  const foraDaSoma = agruparPagamentos(salvos.filter((s) => s.situacao !== 'ativo'));
 
   const formulario = (
     <div className="space-y-2.5 px-3.5 py-3">
@@ -211,6 +224,13 @@ export default function BlocoPagamentos({
                 {rotuloTotal} <Lock className="h-3 w-3" aria-hidden="true" />
               </p>
               <p className="text-xl font-semibold">{formatarMoeda(total)}</p>
+              {vendas && vendas.length > 1 && (
+                <ul className="mt-0.5 text-[11px] text-muted-foreground" aria-label="Detalhe do total">
+                  {vendas.map((v) => (
+                    <li key={v.rotulo}>{v.rotulo}: {formatarMoeda(v.total)}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           <SeloPagamento selo={resumo.selo} />
@@ -263,7 +283,7 @@ export default function BlocoPagamentos({
             {(ativos.length > 0 || pendentes.length > 0) && (
               <div className="border-t border-border/60 px-3.5 pt-2.5 pb-1">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Formas lançadas</p>
-                {ativos.map((p) => <LinhaSalvo key={p.id} p={p} />)}
+                {ativos.map((g) => <LinhaSalvo key={g.chave} g={g} rotulosVenda={rotulosVenda} />)}
                 {pendentes.map((p) => (
                   <article key={p.chave} className="py-2.5 flex items-start justify-between gap-2 border-b border-border/60 last:border-b-0">
                     <div className="flex flex-col gap-0.5 min-w-0">
@@ -294,7 +314,7 @@ export default function BlocoPagamentos({
               <div className="border-t border-border bg-muted/40 px-3.5 pt-2.5 pb-1">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Fora da soma</p>
                 <p className="text-xs text-muted-foreground mt-0.5 mb-1">Não entram no Já pago nem no Valor aberto.</p>
-                {foraDaSoma.map((p) => <LinhaSalvo key={p.id} p={p} />)}
+                {foraDaSoma.map((g) => <LinhaSalvo key={g.chave} g={g} rotulosVenda={rotulosVenda} />)}
               </div>
             )}
           </>
@@ -317,7 +337,8 @@ const CAIXA_GESTAO = {
   estornado: { Icone: Undo2, cor: 'bg-[#E6EDF5]' },
 };
 
-function LinhaSalvo({ p }: { p: PagamentoSalvo }) {
+function LinhaSalvo({ g, rotulosVenda }: { g: LancamentoAgrupado; rotulosVenda?: Map<string, string> }) {
+  const p = g.principal;
   const ativo = p.situacao === 'ativo';
   const det = detalheParcelas(p.forma, p.parcelas);
   const op = p.ultima_operacao_gestao;
@@ -330,6 +351,10 @@ function LinhaSalvo({ p }: { p: PagamentoSalvo }) {
           <span className={cn('text-sm', !ativo && 'text-muted-foreground')}>
             {rotuloForma(p.forma)}
             {p.natureza === 'garantia' && <span className="text-muted-foreground"> · garantia</span>}
+            {/* No conjunto, o pagamento lançado só num pedido (pelo modal dele) diz de qual. */}
+            {g.partes.length === 1 && g.partes[0].venda_tipo === 'pedido' && rotulosVenda && (
+              <span className="text-muted-foreground"> · {rotulosVenda.get(g.partes[0].venda_id) ?? 'Pedido'}</span>
+            )}
           </span>
           <span className={cn('text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-sm', ETIQUETA[p.situacao].cor)}>
             {ETIQUETA[p.situacao].texto}
@@ -337,13 +362,23 @@ function LinhaSalvo({ p }: { p: PagamentoSalvo }) {
         </div>
         <div className="flex items-center gap-1.5">
           <span className={cn('text-sm', ativo ? 'font-semibold' : 'font-medium text-muted-foreground line-through')}>
-            {formatarMoeda(p.valor)}
+            {formatarMoeda(g.valor)}
           </span>
           <Lock className="h-3.5 w-3.5 text-muted-foreground" role="img" aria-label="Pagamento salvo" />
         </div>
       </div>
       {det && <span className="text-[11px] text-muted-foreground">{det}</span>}
       <span className="text-[11px] text-muted-foreground">{linhaLancamento(p.recebido_em, autorPagamento(p))}</span>
+      {g.partes.length > 1 && (
+        <ul className="mt-0.5 pl-2.5 border-l-2 border-border text-[11px] text-muted-foreground" aria-label="Divisão do pagamento">
+          {g.partes.map((pt) => (
+            <li key={pt.venda_id} className="flex justify-between gap-2">
+              <span>{rotulosVenda?.get(pt.venda_id) ?? (pt.venda_tipo === 'ficha' ? 'Ficha' : 'Pedido')}</span>
+              <span className="tabular-nums">{formatarMoeda(pt.valor)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {texto && caixa && (
         <div className={cn('mt-1 rounded-sm px-2.5 py-2 flex gap-2', caixa.cor)}>
           {/* Fundo claro fixo (design v38) pede texto escuro fixo: com as cores
