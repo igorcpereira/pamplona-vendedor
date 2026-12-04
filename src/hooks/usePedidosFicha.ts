@@ -147,6 +147,7 @@ export const useCriarPedido = (fichaId?: string) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos-ficha', fichaId] });
       queryClient.invalidateQueries({ queryKey: ['pedidos-mes'] });
+      queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
     },
   });
 };
@@ -211,6 +212,7 @@ export const useAtualizarPedido = (fichaId?: string) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos-ficha', fichaId] });
       queryClient.invalidateQueries({ queryKey: ['pedidos-mes'] });
+      queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
     },
   });
 };
@@ -237,6 +239,7 @@ export const useDeletarItemPedido = (fichaId?: string) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos-ficha', fichaId] });
       queryClient.invalidateQueries({ queryKey: ['pedidos-mes'] });
+      queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
     },
   });
 };
