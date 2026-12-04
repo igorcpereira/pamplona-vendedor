@@ -7,6 +7,11 @@ import {
   textoOperacaoGestao,
   detalheParcelas,
   formatarData,
+  rotuloForma,
+  linhaLancamento,
+  autorPagamento,
+  vendaPagaSemValor,
+  FORMAS,
   type PagamentoSalvo,
   type PagamentoPendente,
 } from "./pagamentos";
@@ -27,6 +32,7 @@ const salvo = (p: Partial<PagamentoSalvo>): PagamentoSalvo => ({
   recebido_em: "2026-11-30",
   situacao: "ativo",
   referencia: null,
+  registrado_por: "u-a",
   registrado_por_nome: "Vendedor A",
   ultima_operacao_gestao: null,
   ...p,
@@ -198,5 +204,38 @@ describe("histórico resumido", () => {
     expect(detalheParcelas("credito", 3)).toBe("Crédito em 3x");
     expect(detalheParcelas("credito", 1)).toBe("Crédito à vista");
     expect(detalheParcelas("pix", 1)).toBeNull();
+  });
+});
+
+describe("lote retroativo da virada (IGO-943, 04/12)", () => {
+  it("forma nao_informada tem rótulo, mas não entra no formulário", () => {
+    expect(rotuloForma("nao_informada")).toBe("Não informada");
+    expect(rotuloForma("pix")).toBe("PIX");
+    expect(FORMAS.map((f) => f.valor)).not.toContain("nao_informada");
+  });
+
+  it("autor nulo é o Sistema (virada); autor sem nome segue genérico", () => {
+    const lote = salvo({ registrado_por: null, registrado_por_nome: null });
+    expect(linhaLancamento("2026-11-14", autorPagamento(lote))).toBe("14/11/2026 · lançado por Sistema (virada)");
+    const semNome = salvo({ registrado_por: "u-x", registrado_por_nome: null });
+    expect(linhaLancamento("2026-11-14", autorPagamento(semNome))).toBe("14/11/2026 · lançado por alguém da equipe");
+    expect(autorPagamento(salvo({}))).toBe("Vendedor A");
+  });
+
+  it("venda paga de total zero: pago integral, como no banco", () => {
+    const pagaSemValor = vendaPagaSemValor({ selo: "pago_integral", total_venda: 0 });
+    expect(pagaSemValor).toBe(true);
+    expect(resumirVenda({ total: 0, garantiaLida: 0, salvos: [], pendentes: [], pagaSemValor }).selo).toBe("pago_integral");
+  });
+
+  it("venda não paga de total zero continua em aberto", () => {
+    const pagaSemValor = vendaPagaSemValor({ selo: "em_aberto", total_venda: 0 });
+    expect(pagaSemValor).toBe(false);
+    expect(resumirVenda({ total: 0, garantiaLida: 0, salvos: [], pendentes: [], pagaSemValor }).selo).toBe("em_aberto");
+  });
+
+  it("selo pago integral com total positivo não liga a regra do total zero", () => {
+    expect(vendaPagaSemValor({ selo: "pago_integral", total_venda: 500 })).toBe(false);
+    expect(vendaPagaSemValor(undefined)).toBe(false);
   });
 });
