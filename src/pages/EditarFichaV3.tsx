@@ -35,8 +35,8 @@ import { useTiposItemAvulso } from "@/hooks/useTiposItemAvulso";
 import PedidoModal from "@/components/PedidoModal";
 import BlocoPagamentos from "@/components/pagamentos/BlocoPagamentos";
 import { SeloPedido, SaldoPedido } from "@/components/pagamentos/ResumoPagamentoPedido";
-import { usePagamentosVenda, useLancarPagamentos } from "@/hooks/usePagamentosVenda";
-import { lerValorBR, type PagamentoPendente } from "@/lib/pagamentos";
+import { usePagamentosConjunto, useLancarPagamentosFicha } from "@/hooks/usePagamentosVenda";
+import { lerValorBR, rotulosDasVendas, vendaPagaSemValor, type PagamentoPendente } from "@/lib/pagamentos";
 
 const CATEGORIAS_ALUGUEL = ['Básico', 'Intermediário', 'Premium'] as const;
 
@@ -72,9 +72,21 @@ export default function EditarFichaV3() {
   const { data: provas = [] } = useProvasFicha(id);
 
   // Pagamentos (IGO-943). Os pendentes vivem aqui até o "Salvar", que grava a
-  // ficha pelo caminho de sempre e só depois chama pagamentos_lancar.
-  const pagamentosFicha = usePagamentosVenda(id ? { fichaId: id } : undefined);
-  const lancarPagamentos = useLancarPagamentos();
+  // ficha pelo caminho de sempre e só depois chama pagamentos_lancar_ficha.
+  // O bloco mostra o conjunto (ficha + pedidos ativos, 04/12): o banco divide
+  // cada lançamento entre as vendas. A versão dos pedidos refaz a leitura
+  // quando um pedido é criado, editado ou some.
+  const versaoPedidos = pedidos.map((p) => `${p.id}:${p.valor_total}`).join(",");
+  // A ficha-fantasma do pedido avulso não tem bloco (o pagamento é do pedido).
+  const pagamentosFicha = usePagamentosConjunto(ficha && ficha.status !== "avulso" ? id : undefined, versaoPedidos);
+  const lancarPagamentos = useLancarPagamentosFicha();
+  const rotulosVenda = useMemo(
+    () => rotulosDasVendas(pagamentosFicha.data?.vendas ?? []),
+    [pagamentosFicha.data?.vendas],
+  );
+  const totalPedidos = (pagamentosFicha.data?.vendas ?? [])
+    .filter((v) => v.tipo === "pedido")
+    .reduce((s, v) => s + v.total, 0);
   const [pagamentosPendentes, setPagamentosPendentes] = useState<PagamentoPendente[]>([]);
   const [salvandoPagamentos, setSalvandoPagamentos] = useState(false);
 
@@ -496,7 +508,7 @@ export default function EditarFichaV3() {
     if (!id || pagamentosPendentes.length === 0) return;
     setSalvandoPagamentos(true);
     try {
-      await lancarPagamentos({ fichaId: id }, pagamentosPendentes);
+      await lancarPagamentos(id, pagamentosPendentes);
       setPagamentosPendentes([]);
       toast({ title: "Pagamentos salvos" });
     } catch (err) {
@@ -755,10 +767,10 @@ export default function EditarFichaV3() {
       // tela com os lançamentos pendentes para tentar de novo.
       if (id && pagamentosPendentes.length > 0) {
         try {
-          await lancarPagamentos({ fichaId: id }, pagamentosPendentes);
+          await lancarPagamentos(id, pagamentosPendentes);
           setPagamentosPendentes([]);
         } catch (err) {
-          queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
+          queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
           toast({
             title: "Ficha salva, pagamentos não",
             description: (err instanceof Error ? err.message + ". " : "") + "Os lançamentos continuam na tela: salve de novo.",
@@ -768,7 +780,7 @@ export default function EditarFichaV3() {
         }
       }
 
-      queryClient.invalidateQueries({ queryKey: ['fichas-processadas'] });
+      queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
 
       if (cliente_id) {
         navigate(`/cliente/${cliente_id}`);
@@ -1486,16 +1498,24 @@ export default function EditarFichaV3() {
               {ficha && ficha.status !== 'avulso' && (
                 <BlocoPagamentos
                   titulo="Pagamento"
-                  rotuloTotal="Valor total da ficha"
-                  // Núcleo aberto: o que está digitado (ainda não salvo). Travado:
-                  // o que o banco tem, que é o que o selo do banco usa.
+                  rotuloTotal={totalPedidos > 0 ? "Total da ficha + pedidos" : "Valor total da ficha"}
+                  // Núcleo aberto: o que está digitado (ainda não salvo) mais os
+                  // pedidos. Travado: o que o banco tem, que é o que o selo usa.
                   total={nucleoReadOnly
                     ? Number(pagamentosFicha.data?.total_venda ?? ficha.valor ?? 0)
-                    : (lerValorBR(String(formData.valor ?? '')) ?? 0)}
+                    : (lerValorBR(String(formData.valor ?? '')) ?? 0) + totalPedidos}
+                  vendas={(pagamentosFicha.data?.vendas ?? []).map((v) => ({
+                    rotulo: rotulosVenda.get(v.id) ?? v.tipo,
+                    total: v.tipo === "ficha" && !nucleoReadOnly
+                      ? (lerValorBR(String(formData.valor ?? '')) ?? 0)
+                      : v.total,
+                  }))}
+                  rotulosVenda={rotulosVenda}
                   garantiaLida={nucleoReadOnly
                     ? Number(pagamentosFicha.data?.garantia_lida ?? 0)
                     : (lerValorBR(String(formData.garantia ?? '')) ?? 0)}
                   salvos={pagamentosFicha.data?.pagamentos ?? []}
+                  pagaSemValor={vendaPagaSemValor(pagamentosFicha.data)}
                   pendentes={pagamentosPendentes}
                   onPendentesChange={setPagamentosPendentes}
                   nomeUsuario={profile?.nome}

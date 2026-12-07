@@ -7,6 +7,13 @@ import {
   textoOperacaoGestao,
   detalheParcelas,
   formatarData,
+  rotuloForma,
+  linhaLancamento,
+  autorPagamento,
+  vendaPagaSemValor,
+  agruparPagamentos,
+  rotulosDasVendas,
+  FORMAS,
   type PagamentoSalvo,
   type PagamentoPendente,
 } from "./pagamentos";
@@ -27,6 +34,7 @@ const salvo = (p: Partial<PagamentoSalvo>): PagamentoSalvo => ({
   recebido_em: "2026-11-30",
   situacao: "ativo",
   referencia: null,
+  registrado_por: "u-a",
   registrado_por_nome: "Vendedor A",
   ultima_operacao_gestao: null,
   ...p,
@@ -198,5 +206,77 @@ describe("histórico resumido", () => {
     expect(detalheParcelas("credito", 3)).toBe("Crédito em 3x");
     expect(detalheParcelas("credito", 1)).toBe("Crédito à vista");
     expect(detalheParcelas("pix", 1)).toBeNull();
+  });
+});
+
+describe("lote retroativo da virada (IGO-943, 04/12)", () => {
+  it("forma nao_informada tem rótulo, mas não entra no formulário", () => {
+    expect(rotuloForma("nao_informada")).toBe("Não informada");
+    expect(rotuloForma("pix")).toBe("PIX");
+    expect(FORMAS.map((f) => f.valor)).not.toContain("nao_informada");
+  });
+
+  it("autor nulo é o Sistema (virada); autor sem nome segue genérico", () => {
+    const lote = salvo({ registrado_por: null, registrado_por_nome: null });
+    expect(linhaLancamento("2026-11-14", autorPagamento(lote))).toBe("14/11/2026 · lançado por Sistema (virada)");
+    const semNome = salvo({ registrado_por: "u-x", registrado_por_nome: null });
+    expect(linhaLancamento("2026-11-14", autorPagamento(semNome))).toBe("14/11/2026 · lançado por alguém da equipe");
+    expect(autorPagamento(salvo({}))).toBe("Vendedor A");
+  });
+
+  it("venda paga de total zero: pago integral, como no banco", () => {
+    const pagaSemValor = vendaPagaSemValor({ selo: "pago_integral", total_venda: 0 });
+    expect(pagaSemValor).toBe(true);
+    expect(resumirVenda({ total: 0, garantiaLida: 0, salvos: [], pendentes: [], pagaSemValor }).selo).toBe("pago_integral");
+  });
+
+  it("venda não paga de total zero continua em aberto", () => {
+    const pagaSemValor = vendaPagaSemValor({ selo: "em_aberto", total_venda: 0 });
+    expect(pagaSemValor).toBe(false);
+    expect(resumirVenda({ total: 0, garantiaLida: 0, salvos: [], pendentes: [], pagaSemValor }).selo).toBe("em_aberto");
+  });
+
+  it("selo pago integral com total positivo não liga a regra do total zero", () => {
+    expect(vendaPagaSemValor({ selo: "pago_integral", total_venda: 500 })).toBe(false);
+    expect(vendaPagaSemValor(undefined)).toBe(false);
+  });
+});
+
+describe("pagamento único da ficha com pedidos (IGO-943, 04/12)", () => {
+  // O banco divide 1.400 em ficha 1.000, pedido 300 e pedido 100, as três
+  // partes com o mesmo grupo (mesmo caso do pgTAP pagamentos_conjunto_test).
+  const partes = [
+    salvo({ id: "a", valor: 1000, grupo_id: "g1", venda_tipo: "ficha", venda_id: "f1", forma: "credito", parcelas: 3 }),
+    salvo({ id: "b", valor: 300, grupo_id: "g1", venda_tipo: "pedido", venda_id: "p1", forma: "credito", parcelas: 3 }),
+    salvo({ id: "c", valor: 100.1, grupo_id: "g1", venda_tipo: "pedido", venda_id: "p2", forma: "credito", parcelas: 3 }),
+  ];
+
+  it("as partes de um grupo viram uma linha com o valor somado e a divisão", () => {
+    const [linha, ...resto] = agruparPagamentos(partes);
+    expect(resto).toHaveLength(0);
+    expect(linha.valor).toBe(1400.1);
+    expect(linha.principal.id).toBe("a");
+    expect(linha.partes.map((p) => [p.venda_id, p.valor])).toEqual([["f1", 1000], ["p1", 300], ["p2", 100.1]]);
+  });
+
+  it("pagamento sem grupo (lançado no modal do pedido) fica sozinho", () => {
+    const solto = salvo({ id: "d", valor: 50, venda_tipo: "pedido", venda_id: "p1" });
+    const linhas = agruparPagamentos([...partes, solto]);
+    expect(linhas).toHaveLength(2);
+    expect(linhas[1]).toMatchObject({ chave: "d", valor: 50 });
+  });
+
+  it("grupos diferentes não se misturam, e a ordem de chegada se mantém", () => {
+    const outro = salvo({ id: "e", valor: 20, grupo_id: "g2", venda_tipo: "ficha", venda_id: "f1" });
+    expect(agruparPagamentos([outro, ...partes]).map((l) => l.chave)).toEqual(["g2:ativo", "g1:ativo"]);
+  });
+
+  it("rótulos: a ficha é Ficha e os pedidos são numerados na ordem", () => {
+    const r = rotulosDasVendas([
+      { tipo: "ficha", id: "f1" },
+      { tipo: "pedido", id: "p1" },
+      { tipo: "pedido", id: "p2" },
+    ]);
+    expect([r.get("f1"), r.get("p1"), r.get("p2")]).toEqual(["Ficha", "Pedido 1", "Pedido 2"]);
   });
 });

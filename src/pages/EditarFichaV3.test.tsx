@@ -320,11 +320,13 @@ describe("EditarFichaV3 — ficha de OUTRO vendedor (requisitos a/b/d)", () => {
   // IGO-943: o interruptor "Pago" (marcar_ficha_paga) deu lugar ao bloco de
   // pagamentos. Na ficha de outro vendedor não há "Salvar", então o bloco tem
   // o próprio botão, e ele grava só pela RPC nova.
-  it("(d) lança pagamento e grava por pagamentos_lancar, sem marcar_ficha_paga", async () => {
+  // Desde o pagamento único (04/12), a ficha lê o conjunto e lança por
+  // pagamentos_lancar_ficha, que divide entre a ficha e os pedidos no banco.
+  it("(d) lança pagamento e grava por pagamentos_lancar_ficha, sem marcar_ficha_paga", async () => {
     rpcMock.mockImplementation((fn: string) =>
       Promise.resolve({
-        data: fn === "pagamentos_da_venda"
-          ? { total_venda: 100, garantia_lida: 0, recebido: 0, valor_aberto: 100, selo: "em_aberto", pagamentos: [] }
+        data: fn === "pagamentos_do_conjunto"
+          ? { total_venda: 100, garantia_lida: 0, recebido: 0, valor_aberto: 100, selo: "em_aberto", vendas: [], pagamentos: [] }
           : ["pag-1"],
         error: null,
       }),
@@ -338,7 +340,7 @@ describe("EditarFichaV3 — ficha de OUTRO vendedor (requisitos a/b/d)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Salvar pagamentos" }));
 
     await waitFor(() => {
-      expect(rpcMock).toHaveBeenCalledWith("pagamentos_lancar", {
+      expect(rpcMock).toHaveBeenCalledWith("pagamentos_lancar_ficha", {
         p_ficha_id: FICHA_ID,
         p_origem: "app_vendedor",
         p_pagamentos: [{ forma: "pix", valor: 100, parcelas: 1, natureza: "pagamento" }],

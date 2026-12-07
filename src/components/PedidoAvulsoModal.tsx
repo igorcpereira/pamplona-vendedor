@@ -185,6 +185,7 @@ export default function PedidoAvulsoModal({ open, onClose }: Props) {
         .eq('id', pedido.id);
 
       queryClient.invalidateQueries({ queryKey: ['pedidos-mes'] });
+      queryClient.invalidateQueries({ queryKey: ['vendas-listar'] });
 
       // Pagamentos depois do pedido. Se falharem, o pedido já existe: fecha
       // mesmo assim, porque salvar de novo criaria outro pedido avulso.
