@@ -16,7 +16,10 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 
 const PRODUCAO_URL = "https://pukcbqfjzswqmjkhwzfk.supabase.co";
-const PRODUCAO_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1a2NicWZqenN3cW1qa2h3emZrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjIyNjE5MDcsImV4cCI6MjA3NzgzNzkwN30.147Wgo0GkUPgBjqhSATjNtTSSfZDfZHhBmlOUnTiFdU";
+// Publishable nova (IGO-915, 18/12/2026), no lugar da anon JWT, que o Supabase
+// desliga até o fim de 2026. É pública por natureza (vai no bundle de qualquer
+// jeito), por isso pode ficar escrita aqui como reserva.
+const PRODUCAO_PUBLISHABLE_KEY = "sb_publishable_9M6q14Sa-wIX7tzwmGIcoQ_gcN4pasE";
 
 // URL e chave andam juntas: com só uma das duas definida, o cliente falaria com
 // um banco usando a chave de outro, e o erro apareceria longe daqui. Nesse caso

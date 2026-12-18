@@ -15,8 +15,10 @@ verify_jwt = true
 [functions.salvar-ficha]
 verify_jwt = true
 
+# verify_jwt desligado na IGO-915: a porta é a trava no código (_shared/chamador.ts),
+# que aceita usuário logado e a secreta nova no apikey, que o gateway recusaria.
 [functions.criar-cliente]
-verify_jwt = true
+verify_jwt = false
 
 [functions.enviar-email-auth]
 verify_jwt = false
