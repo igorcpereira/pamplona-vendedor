@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { chaveServico, headersDeServico } from '../_shared/chaves.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -64,7 +65,7 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+      chaveServico(),
     )
 
     // --------------------------------------------------------
@@ -80,9 +81,11 @@ Deno.serve(async (req) => {
         `${Deno.env.get('SUPABASE_URL')}/functions/v1/criar-cliente`,
         {
           method: 'POST',
+          // Como máquina: a secreta nova vai no `apikey` (IGO-915). A
+          // criar-cliente tem verify_jwt desligado e confere a chave no código.
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+            ...headersDeServico(),
           },
           body: JSON.stringify({
             nome: nome_cliente.trim(),

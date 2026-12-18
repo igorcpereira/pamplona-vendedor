@@ -1,4 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { chaveServico } from '../_shared/chaves.ts'
+import { identificarChamador } from '../_shared/chamador.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -51,6 +53,12 @@ Deno.serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
+  // Porta no código, e não no gateway (verify_jwt desligado desde a IGO-915):
+  // passa usuário logado ou máquina (secreta nova no `apikey`, ou o JWT
+  // service_role antigo confirmado pelo Auth). Ver _shared/chamador.ts.
+  const chamador = await identificarChamador(req)
+  if (!chamador) return json({ error: 'Não autorizado' }, 401)
+
   try {
     const { nome, telefone, vendedor_id, cliente_id } = await req.json()
 
@@ -71,7 +79,7 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+      chaveServico(),
     )
 
     // --- Etapa 1a: de que mundo é este vendedor ---
